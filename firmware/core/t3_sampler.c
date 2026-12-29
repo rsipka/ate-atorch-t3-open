@@ -2212,14 +2212,14 @@ void t3_sampler_toggle_curr_reverse_local(void)
     os_mutex_pend(&s_cfg_mutex, 0);
     int rc = t3_nvcal_save_i_reverse(&s_nvcal, rev, now_ep);
     t3_nvcal_status_t pst = s_nvcal.persisted;
+    if (rc == 0) (void)ops_curr_rev_set(NULL, rev); /* under s_cfg_mutex, so CAL:STOR cannot save the old direction */
     os_mutex_post(&s_cfg_mutex);
     if (rc != 0) {
         /* Not on flash: keep the old direction so the screen matches what a reboot restores. */
         t3_sampler_log_event(T3_EVSEV_ERR, T3_EVSRC_SYS, "NVCAL_ERR", rc, 1);
-        (void)t3_sampler_popup_show("REVERSE|NOT SAVED", 0, 0);
+        (void)t3_sampler_adv_show("REVERSE|NOT SAVED", T3_DIAG_ADV_AUTO_MS, 1U);
         return;
     }
-    (void)ops_curr_rev_set(NULL, rev);
     t3_sampler_log_event(T3_EVSEV_INFO, T3_EVSRC_SYS, "NVCAL_SAVE",
                          (int32_t)pst.seq, (int32_t)pst.valid_mask);
 }
@@ -2233,6 +2233,7 @@ static int ops_cal_store(void *ctx)
     uint8_t         mask;
     uint32_t        imu_ts, ripp_ts, trim_ts;
 
+    os_mutex_pend(&s_cfg_mutex, 0);
     os_mutex_pend(&s_snap_mutex, 0);
     c_imu   = s_acc_cal;
     c_ripp  = s_ripp_cal;
@@ -2243,7 +2244,6 @@ static int ops_cal_store(void *ctx)
     trim_ts = s_cal_trim_ts;
     os_mutex_post(&s_snap_mutex);
 
-    os_mutex_pend(&s_cfg_mutex, 0);
     int rc = t3_nvcal_save(&s_nvcal, mask,
                            &c_imu, imu_ts,
                            &c_ripp, ripp_ts,
