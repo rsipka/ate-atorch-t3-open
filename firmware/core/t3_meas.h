@@ -157,6 +157,24 @@ static inline void t3_meas_minmax_sample(t3_meas_snapshot_t *snap,
     }
 }
 
+/* Zero-corrected shunt current. The zero offset is kept in the raw sensor domain so it
+ * stays valid when the direction is toggled. */
+static inline int32_t t3_meas_apply_ibus_ua(int32_t raw_i_ua, int32_t i_zero_ua, uint8_t i_reverse)
+{
+    int32_t i_ua = raw_i_ua - i_zero_ua;
+    return i_reverse ? -i_ua : i_ua;
+}
+
+/* Re-express the live and session min/max current after a direction change. */
+static inline void t3_meas_flip_current(t3_meas_snapshot_t *snap)
+{
+    if (!snap) return;
+    int32_t old_min    = snap->ibus_min_ua;
+    snap->ibus_ua      = -snap->ibus_ua;
+    snap->ibus_min_ua  = -snap->ibus_smax_ua;
+    snap->ibus_smax_ua = -old_min;
+}
+
 static inline void t3_meas_minmax_display(const t3_meas_snapshot_t *snap,
                                           int32_t *vmin, int32_t *vmax,
                                           int32_t *imin, int32_t *imax,
@@ -1107,6 +1125,8 @@ typedef struct {
     int  (*ripp_cal_set)(void *user_ctx, const t3_ripple_cal_t *cal);
     int  (*ripp_cal_get)(void *user_ctx, t3_ripple_cal_t *out);
     int  (*ripp_cal_clear)(void *user_ctx);
+    int  (*curr_rev_set)(void *user_ctx, uint8_t reverse); /* survives *RST; persist via CAL:STOR */
+    int  (*curr_rev_get)(void *user_ctx, uint8_t *reverse);
     int  (*cal_store)(void *user_ctx);
     int  (*cal_load)(void *user_ctx);
     int  (*cal_get_status)(void *user_ctx, char *buf, size_t cap);

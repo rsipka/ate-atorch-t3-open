@@ -193,7 +193,7 @@ static uint16_t          s_rot_cand_deg   = 0;
 static uint8_t           s_rot_cand_ticks = 0;
 static t3_att_cal_t      s_acc_cal        = { 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f };
 static t3_ripple_cal_t   s_ripp_cal       = { 1.0f, 0.0f, 0.0f, 0.0f };
-static t3_trim_cal_t     s_trim_cal       = { 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+static t3_trim_cal_t     s_trim_cal       = { 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0U };
 static t3_oem_cal_t      s_oem_cal        = { 1.0f, 1.0f, 0.0f, 0.0f };
 static uint8_t           s_oem_cal_valid  = 0U;
 static t3_nvcal_engine_t s_nvcal;
@@ -303,6 +303,7 @@ static int sampler_nvcal_load_apply(void)
     os_mutex_pend(&s_snap_mutex, 0);
     s_acc_cal      = limu;
     s_ripp_cal     = lripp;
+    if (s_trim_cal.i_reverse != ltrim.i_reverse) t3_meas_flip_current(&s_snap);
     s_trim_cal     = ltrim;
     s_cal_ram_mask = pst.valid ? pst.valid_mask : 0U;
     s_cal_imu_ts   = pst.valid ? pst.imu_epoch_s : 0U;
@@ -973,7 +974,8 @@ static void sampler_task(void *priv)
             }
             if (ina_rc == 0 && m.valid) {
                 int32_t v_uv = t3_meas_apply_vbus_uv(m.raw_bus, s_v_uv_per_lsb, s_v_offset_uv);
-                /* Native INA226 raw_shunt: Bottom USB-C (female, IN) -> Top USB-C (male, OUT) is +A */
+                /* Bottom USB-C (female, IN) -> Top USB-C (male, OUT) is +A. Native INA226 polarity on
+                 * most boards; boards with the shunt side mirrored need SENSe:CURRent:REVerse ON. */
                 int32_t raw_i_ua = (int32_t)((float)m.raw_shunt * s_i_ua_per_lsb);
 
                 if (t3_curr_zero_step(&curr_zero, raw_i_ua, now_ms, &s_i_zero_ua)) {
@@ -989,7 +991,9 @@ static void sampler_task(void *priv)
                 }
 
                 os_mutex_pend(&s_snap_mutex, 0);
-                int32_t i_ua = t3_curr_db_apply(&s_curr_db, raw_i_ua - s_i_zero_ua);
+                int32_t i_ua = t3_curr_db_apply(&s_curr_db,
+                                                t3_meas_apply_ibus_ua(raw_i_ua, s_i_zero_ua,
+                                                                      s_trim_cal.i_reverse));
                 uint8_t db_in_zero = s_curr_db.in_zero;
                 t3_samp_pace_record_sample(&s_pace, now_ms);
                 os_mutex_post(&s_snap_mutex);
@@ -2165,6 +2169,55 @@ static int ops_ripp_cal_clear(void *ctx)
     os_mutex_post(&s_snap_mutex);
     t3_sampler_log_event(T3_EVSEV_INFO, T3_EVSRC_SYS, "CFG_RIP_CAL", 0, 0);
     return 0;
+}
+
+static int ops_curr_rev_set(void *ctx, uint8_t reverse)
+{
+    (void)ctx;
+    uint8_t  rev    = reverse ? 1U : 0U;
+    uint32_t now_ep = cal_now_epoch_s();
+    os_mutex_pend(&s_snap_mutex, 0);
+    if (s_trim_cal.i_reverse != rev) t3_meas_flip_current(&s_snap);
+    s_trim_cal.i_reverse = rev;
+    s_cal_ram_mask      |= (uint8_t)T3_NVCAL_MASK_TRIM;
+    s_cal_trim_ts        = now_ep;
+    os_mutex_post(&s_snap_mutex);
+    t3_sampler_log_event(T3_EVSEV_INFO, T3_EVSRC_SYS, "CFG_I_REV", (int32_t)rev, 0);
+    return 0;
+}
+
+static int ops_curr_rev_get(void *ctx, uint8_t *reverse)
+{
+    (void)ctx;
+    if (!reverse) return -200;
+    os_mutex_pend(&s_snap_mutex, 0);
+    *reverse = s_trim_cal.i_reverse;
+    os_mutex_post(&s_snap_mutex);
+    return 0;
+}
+
+uint8_t t3_sampler_get_curr_reverse(void)
+{
+    uint8_t rev = 0U;
+    (void)ops_curr_rev_get(NULL, &rev);
+    return rev;
+}
+
+void t3_sampler_toggle_curr_reverse_local(void)
+{
+    uint8_t rev = t3_sampler_get_curr_reverse() ? 0U : 1U;
+    (void)ops_curr_rev_set(NULL, rev);
+    uint32_t now_ep = cal_now_epoch_s();
+    os_mutex_pend(&s_cfg_mutex, 0);
+    int rc = t3_nvcal_save_i_reverse(&s_nvcal, rev, now_ep);
+    t3_nvcal_status_t pst = s_nvcal.persisted;
+    os_mutex_post(&s_cfg_mutex);
+    if (rc != 0) {
+        t3_sampler_log_event(T3_EVSEV_ERR, T3_EVSRC_SYS, "NVCAL_ERR", rc, 1);
+        return;
+    }
+    t3_sampler_log_event(T3_EVSEV_INFO, T3_EVSRC_SYS, "NVCAL_SAVE",
+                         (int32_t)pst.seq, (int32_t)pst.valid_mask);
 }
 
 static int ops_cal_store(void *ctx)
@@ -4111,6 +4164,8 @@ static const t3_meas_ops_t s_sampler_ops = {
     .ripp_cal_set       = ops_ripp_cal_set,
     .ripp_cal_get       = ops_ripp_cal_get,
     .ripp_cal_clear     = ops_ripp_cal_clear,
+    .curr_rev_set       = ops_curr_rev_set,
+    .curr_rev_get       = ops_curr_rev_get,
     .cal_store          = ops_cal_store,
     .cal_load           = ops_cal_load,
     .cal_get_status     = ops_cal_get_status,
