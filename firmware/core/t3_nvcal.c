@@ -556,8 +556,17 @@ int t3_nvcal_save_i_reverse(t3_nvcal_engine_t *eng, uint8_t i_reverse, uint32_t 
     }
     trim.i_reverse = i_reverse ? 1U : 0U;
     const t3_nvcal_status_t st = eng->persisted;
-    return t3_nvcal_save(eng, (uint8_t)(st.valid_mask | T3_NVCAL_MASK_TRIM),
-                         &imu, st.imu_epoch_s, &ripp, st.ripp_epoch_s, &trim, epoch_s);
+    if (t3_nvcal_save(eng, (uint8_t)(st.valid_mask | T3_NVCAL_MASK_TRIM),
+                      &imu, st.imu_epoch_s, &ripp, st.ripp_epoch_s, &trim, epoch_s) == 0) {
+        return 0;
+    }
+    /* The primary record may be committed even if the vault mirror failed: report what a reboot loads. */
+    uint8_t want = trim.i_reverse;
+    uint32_t old_seq = st.valid ? st.seq : 0U;
+    if (t3_nvcal_load(eng, &imu, &ripp, &trim) != 0) {
+        return -1;
+    }
+    return (eng->persisted.valid && eng->persisted.seq != old_seq && trim.i_reverse == want) ? 0 : -1;
 }
 
 int t3_nvcal_format_status(const t3_nvcal_status_t *st, char *buf, size_t cap)

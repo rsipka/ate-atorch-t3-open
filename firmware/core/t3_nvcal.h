@@ -213,7 +213,8 @@ int t3_nvcal_save(t3_nvcal_engine_t *eng,
                   const t3_trim_cal_t *trim, uint32_t trim_epoch_s);
 
 /* Persist only the current-direction flag, carrying over the calibration already on flash
- * (unsaved RAM calibration is not written). Returns 0 on success, < 0 on flash error. */
+ * (unsaved RAM calibration is not written). Returns 0 if a reload gives the new flag (also when only
+ * the vault mirror write failed), < 0 if the flag is not persisted. */
 int t3_nvcal_save_i_reverse(t3_nvcal_engine_t *eng, uint8_t i_reverse, uint32_t epoch_s);
 
 int t3_nvcal_format_status(const t3_nvcal_status_t *st, char *buf, size_t cap);

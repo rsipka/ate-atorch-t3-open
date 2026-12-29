@@ -165,6 +165,12 @@ static inline int32_t t3_meas_apply_ibus_ua(int32_t raw_i_ua, int32_t i_zero_ua,
     return i_reverse ? -i_ua : i_ua;
 }
 
+/* A sample computed under one direction and published under another needs its sign flipped. */
+static inline int32_t t3_meas_resign_ibus_ua(int32_t i_ua, uint8_t rev_sampled, uint8_t rev_now)
+{
+    return ((rev_sampled != 0U) != (rev_now != 0U)) ? -i_ua : i_ua;
+}
+
 /* Re-express the live and session min/max current after a direction change. */
 static inline void t3_meas_flip_current(t3_meas_snapshot_t *snap)
 {

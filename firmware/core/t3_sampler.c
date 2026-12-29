@@ -991,9 +991,9 @@ static void sampler_task(void *priv)
                 }
 
                 os_mutex_pend(&s_snap_mutex, 0);
+                uint8_t i_rev = s_trim_cal.i_reverse;
                 int32_t i_ua = t3_curr_db_apply(&s_curr_db,
-                                                t3_meas_apply_ibus_ua(raw_i_ua, s_i_zero_ua,
-                                                                      s_trim_cal.i_reverse));
+                                                t3_meas_apply_ibus_ua(raw_i_ua, s_i_zero_ua, i_rev));
                 uint8_t db_in_zero = s_curr_db.in_zero;
                 t3_samp_pace_record_sample(&s_pace, now_ms);
                 os_mutex_post(&s_snap_mutex);
@@ -1010,6 +1010,8 @@ static void sampler_task(void *priv)
                 }
                 uint64_t sess_ms = t3_sess_timer_step(&sess_tmr, dt_us);
                 os_mutex_pend(&s_snap_mutex, 0);
+                /* The direction may have changed while the mutex was released above. */
+                i_ua = t3_meas_resign_ibus_ua(i_ua, i_rev, s_trim_cal.i_reverse);
                 s_snap.seq++;
                 s_snap.timestamp_ms    = now_ms;
                 s_snap.session_time_ms = sess_ms;
@@ -2206,16 +2208,18 @@ uint8_t t3_sampler_get_curr_reverse(void)
 void t3_sampler_toggle_curr_reverse_local(void)
 {
     uint8_t rev = t3_sampler_get_curr_reverse() ? 0U : 1U;
-    (void)ops_curr_rev_set(NULL, rev);
     uint32_t now_ep = cal_now_epoch_s();
     os_mutex_pend(&s_cfg_mutex, 0);
     int rc = t3_nvcal_save_i_reverse(&s_nvcal, rev, now_ep);
     t3_nvcal_status_t pst = s_nvcal.persisted;
     os_mutex_post(&s_cfg_mutex);
     if (rc != 0) {
+        /* Not on flash: keep the old direction so the screen matches what a reboot restores. */
         t3_sampler_log_event(T3_EVSEV_ERR, T3_EVSRC_SYS, "NVCAL_ERR", rc, 1);
+        (void)t3_sampler_popup_show("REVERSE|NOT SAVED", 0, 0);
         return;
     }
+    (void)ops_curr_rev_set(NULL, rev);
     t3_sampler_log_event(T3_EVSEV_INFO, T3_EVSRC_SYS, "NVCAL_SAVE",
                          (int32_t)pst.seq, (int32_t)pst.valid_mask);
 }

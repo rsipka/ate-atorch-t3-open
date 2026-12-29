@@ -6739,6 +6739,20 @@ int main(int argc, char **argv)
                     assert(t3_nvcal_save_i_reverse(&eng, 0U, 1700000103U) == 0);
                     assert(t3_nvcal_load(&eng, &limu, &lripp, &ltrim) == 0 && ltrim.i_reverse == 0U);
 
+                    /* Failed save: error, and a reload still gives the old direction */
+                    sim.fail_write_after = (int)sim.write_calls;
+                    assert(t3_nvcal_save_i_reverse(&eng, 1U, 1700000104U) < 0);
+                    assert(t3_nvcal_load(&eng, &limu, &lripp, &ltrim) == 0 && ltrim.i_reverse == 0U);
+                    /* Primary record written, vault mirror failed: the new direction is persisted */
+                    sim.fail_write_after = -1;
+                    uint32_t wc = sim.write_calls;
+                    assert(t3_nvcal_save_i_reverse(&eng, 0U, 1700000105U) == 0);
+                    uint32_t per_slot = (sim.write_calls - wc) / 2U;
+                    sim.fail_write_after = (int)(sim.write_calls + per_slot);
+                    assert(t3_nvcal_save_i_reverse(&eng, 1U, 1700000106U) == 0);
+                    sim.fail_write_after = -1;
+                    assert(t3_nvcal_load(&eng, &limu, &lripp, &ltrim) == 0 && ltrim.i_reverse == 1U);
+
                     /* A numeric trim update must not clear the direction */
                     ltrim.i_reverse = 1U;
                     assert(t3_trim_cal_set(&ltrim, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f) == 0);
@@ -6757,6 +6771,14 @@ int main(int argc, char **argv)
                     fs.ibus_ua = -1091000; fs.ibus_min_ua = -1097000; fs.ibus_smax_ua = -11000;
                     t3_meas_flip_current(&fs);
                     assert(fs.ibus_ua == 1091000 && fs.ibus_min_ua == 11000 && fs.ibus_smax_ua == 1097000);
+
+                    /* Sample taken before a direction change, published after it */
+                    int32_t late = t3_meas_apply_ibus_ua(-1091000, 0, 0U);
+                    fs.minmax_valid = 1U;
+                    t3_meas_minmax_sample(&fs, 5000000, t3_meas_resign_ibus_ua(late, 0U, 1U), 5455000);
+                    assert(fs.ibus_min_ua == 11000 && fs.ibus_smax_ua == 1097000);
+                    assert(t3_meas_resign_ibus_ua(late, 1U, 1U) == late);
+                    assert(t3_meas_resign_ibus_ua(late, 0U, 0U) == late);
                 }
                 g_pass++;
 
