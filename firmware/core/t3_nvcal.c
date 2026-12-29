@@ -109,7 +109,7 @@ void t3_trim_cal_init(t3_trim_cal_t *cal)
     cal->i_zero_ma   = 0.0f;
     cal->ntc_off_c   = 0.0f;
     cal->baro_off_pa = 0.0f;
-    cal->i_reverse   = 0U;
+    cal->i_rev_mode  = T3_I_REV_AUTO;
 }
 
 int t3_trim_cal_set(t3_trim_cal_t *cal, float v_gain_mul, float i_gain_mul,
@@ -419,7 +419,8 @@ int t3_nvcal_load(t3_nvcal_engine_t *eng,
                               best_rec.v_gain_mul, best_rec.i_gain_mul,
                               best_rec.v_off_mv, best_rec.i_zero_ma,
                               best_rec.ntc_off_c, best_rec.baro_off_pa);
-        out_trim->i_reverse = (best_rec.flags & T3_NVCAL_FLAG_I_REVERSE) ? 1U : 0U;
+        out_trim->i_rev_mode = (best_rec.flags & T3_NVCAL_FLAG_I_REVERSE) ? T3_I_REV_ON :
+                               (best_rec.flags & T3_NVCAL_FLAG_I_NORMAL)  ? T3_I_REV_OFF : T3_I_REV_AUTO;
     }
     return 0;
 }
@@ -489,7 +490,8 @@ int t3_nvcal_save(t3_nvcal_engine_t *eng,
     rec.ntc_off_c       = use_trim->ntc_off_c;
     rec.baro_off_pa     = use_trim->baro_off_pa;
     rec.trim_epoch_s    = (valid_mask & T3_NVCAL_MASK_TRIM) ? trim_epoch_s : 0U;
-    rec.flags           = use_trim->i_reverse ? (uint8_t)T3_NVCAL_FLAG_I_REVERSE : 0U;
+    rec.flags           = (use_trim->i_rev_mode == T3_I_REV_ON)  ? (uint8_t)T3_NVCAL_FLAG_I_REVERSE :
+                          (use_trim->i_rev_mode == T3_I_REV_OFF) ? (uint8_t)T3_NVCAL_FLAG_I_NORMAL : 0U;
 
     uint8_t raw[T3_NVCAL_REC_BYTES];
     if (t3_nvcal_rec_encode(&rec, raw) != 0) {
@@ -546,27 +548,28 @@ int t3_nvcal_save(t3_nvcal_engine_t *eng,
     return 0;
 }
 
-int t3_nvcal_save_i_reverse(t3_nvcal_engine_t *eng, uint8_t i_reverse, uint32_t epoch_s)
+int t3_nvcal_save_i_rev_mode(t3_nvcal_engine_t *eng, uint8_t i_rev_mode, uint32_t epoch_s)
 {
+    if (i_rev_mode > T3_I_REV_OFF) return -1;
     t3_att_cal_t    imu;
     t3_ripple_cal_t ripp;
     t3_trim_cal_t   trim;
     if (t3_nvcal_load(eng, &imu, &ripp, &trim) != 0) {
         return -1;
     }
-    trim.i_reverse = i_reverse ? 1U : 0U;
+    trim.i_rev_mode = i_rev_mode;
     const t3_nvcal_status_t st = eng->persisted;
     if (t3_nvcal_save(eng, (uint8_t)(st.valid_mask | T3_NVCAL_MASK_TRIM),
                       &imu, st.imu_epoch_s, &ripp, st.ripp_epoch_s, &trim, epoch_s) == 0) {
         return 0;
     }
     /* The primary record may be committed even if the vault mirror failed: report what a reboot loads. */
-    uint8_t want = trim.i_reverse;
+    uint8_t want = i_rev_mode;
     uint32_t old_seq = st.valid ? st.seq : 0U;
     if (t3_nvcal_load(eng, &imu, &ripp, &trim) != 0) {
         return -1;
     }
-    return (eng->persisted.valid && eng->persisted.seq != old_seq && trim.i_reverse == want) ? 0 : -1;
+    return (eng->persisted.valid && eng->persisted.seq != old_seq && trim.i_rev_mode == want) ? 0 : -1;
 }
 
 int t3_nvcal_format_status(const t3_nvcal_status_t *st, char *buf, size_t cap)

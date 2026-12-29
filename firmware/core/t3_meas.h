@@ -157,6 +157,22 @@ static inline void t3_meas_minmax_sample(t3_meas_snapshot_t *snap,
     }
 }
 
+/* Shunt side of the detected board. Stock V2.0.3/V2.0.4 firmware tells the two board types apart
+ * by the barometer, probing BMP280 first: BMP280 boards read Bottom -> Top as negative, ENS220
+ * boards as positive. Without a known barometer the direction stays normal. */
+static inline uint8_t t3_meas_i_reverse_auto(uint8_t bmp280_ok)
+{
+    return bmp280_ok ? 1U : 0U;
+}
+
+/* Effective direction (1 = negate) for a T3_I_REV_* mode. */
+static inline uint8_t t3_meas_i_reverse_eff(uint8_t mode, uint8_t auto_rev)
+{
+    if (mode == T3_I_REV_ON)  return 1U;
+    if (mode == T3_I_REV_OFF) return 0U;
+    return auto_rev ? 1U : 0U;
+}
+
 /* Zero-corrected shunt current. The zero offset is kept in the raw sensor domain so it
  * stays valid when the direction is toggled. */
 static inline int32_t t3_meas_apply_ibus_ua(int32_t raw_i_ua, int32_t i_zero_ua, uint8_t i_reverse)
@@ -1131,8 +1147,9 @@ typedef struct {
     int  (*ripp_cal_set)(void *user_ctx, const t3_ripple_cal_t *cal);
     int  (*ripp_cal_get)(void *user_ctx, t3_ripple_cal_t *out);
     int  (*ripp_cal_clear)(void *user_ctx);
-    int  (*curr_rev_set)(void *user_ctx, uint8_t reverse); /* survives *RST; persist via CAL:STOR */
-    int  (*curr_rev_get)(void *user_ctx, uint8_t *reverse);
+    int  (*curr_rev_set)(void *user_ctx, uint8_t mode); /* T3_I_REV_*; survives *RST; persist via CAL:STOR */
+    int  (*curr_rev_get)(void *user_ctx, uint8_t *reverse); /* effective direction, 1 = negated */
+    int  (*curr_rev_auto_get)(void *user_ctx, uint8_t *is_auto);
     int  (*cal_store)(void *user_ctx);
     int  (*cal_load)(void *user_ctx);
     int  (*cal_get_status)(void *user_ctx, char *buf, size_t cap);
