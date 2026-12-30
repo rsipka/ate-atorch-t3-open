@@ -5,6 +5,7 @@
 *.bin
 *.wav
 backups/
+web-flasher/
 
 # Build outputs
 build/

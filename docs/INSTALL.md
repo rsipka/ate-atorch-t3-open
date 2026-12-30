@@ -253,6 +253,22 @@ After flashing, compare voltage, current and current direction with a trusted me
 
 ---
 
+## 6c. Backup, Combine and Flash in a Web Page
+
+This page does §3, §6 and §6a (or §6b) in one place. Set up §2 and step 2 of §6a (the packer) first, connect the meter, then run:
+
+```bash
+.venv/bin/python scripts/t3_web_flasher.py
+```
+
+It opens a page in your browser with four steps: make a backup or choose an existing one, download the latest release (checked against `SHA256SUMS`) or choose an `app.bin`, combine them, and flash. A stock `V2.0.3` backup is converted automatically. Before writing, it checks that the backup is from the connected meter, then `t3_flash_slot.py` applies all checks from §7.
+
+- **Linux only.** Browsers do not let a page use USB mass storage devices, which is what `BR35UBOOT1.00` is, so the script does the USB work and the page controls it. The page is reachable only from this computer and only through the link the script prints.
+- New backups go to `web-flasher/backups/` (git-ignored, keep them private). Backups in `backups/` are offered too, but only read. Add other folders with `--backup-dir <folder>`.
+- To restore stock firmware, use `t3_restore_stock.py` (§10.1). The page shows the command for the chosen backup.
+
+---
+
 ## 7. Flash with Safety Limits & Readback Verification
 
 With the T3 side **`[HID]`** port connected to your Linux flash host:

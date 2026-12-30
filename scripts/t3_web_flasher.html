@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     Copyright (c) 2026 - André M Maree / KSS Technologies (Pty) Ltd.
+     Served by t3_web_flasher.py; it does not work when opened as a file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meter flasher</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#eef1f2, #14181a); --card: light-dark(#fff, #1d2326); --ink: light-dark(#182024, #e6ebed);
+  --soft: light-dark(#55636a, #9aa8ae); --line: light-dark(#d3dadd, #333c40); --act: light-dark(#00687a, #4cc3d9);
+  --on-act: light-dark(#fff, #06242a); --ok: light-dark(#1c7544, #6fd09a); --bad: light-dark(#b02a1c, #ff9384);
+  --warn: light-dark(#8a5700, #f0bd62);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; }
+h1 { font-size: 26px; line-height: 1.2; margin: 0 0 16px; }
+h2 { font-size: 18px; margin: 0; }
+p { margin: 6px 0; }
+.soft { color: var(--soft); } .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin: 12px 0; }
+.step { display: grid; grid-template-columns: 32px 1fr; gap: 0 12px; }
+.num { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center;
+  font-size: 14px; font-weight: 600; color: var(--soft); }
+.step.finished .num { border-color: var(--ok); color: var(--ok); }
+.step > div { min-width: 0; }
+#meter { font-weight: 600; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+button { font: inherit; min-height: 40px; padding: 6px 16px; border-radius: 8px; border: 1px solid var(--line);
+  background: transparent; color: var(--ink); cursor: pointer; }
+button.main { background: var(--act); border-color: var(--act); color: var(--on-act); font-weight: 600; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
+label.pick { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); cursor: pointer; }
+label.pick:first-child { border-top: 0; }
+label.check { display: flex; gap: 10px; margin-top: 12px; cursor: pointer; }
+input[type=radio], input[type=checkbox] { width: 18px; height: 18px; margin: 3px 0 0; flex: none; accent-color: var(--act); }
+#backups { margin-top: 8px; max-height: 280px; overflow: auto; }
+.name { overflow-wrap: anywhere; }
+progress { width: 100%; height: 10px; accent-color: var(--act); margin-top: 8px; }
+pre { font: 13px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto;
+  margin: 8px 0 0; }
+code { font: 14px ui-monospace, monospace; overflow-wrap: anywhere; }
+summary { cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Flash the open firmware</h1>
+
+  <section class="card" aria-live="polite">
+    <div id="meter">Connecting to the helper…</div>
+    <p id="meter-more" class="soft"></p>
+    <div id="setup" class="bad"></div>
+  </section>
+
+  <section class="card" id="job" aria-live="polite" hidden>
+    <strong id="job-label"></strong>
+    <progress id="job-bar" max="100"></progress>
+    <p id="job-warn" class="warn" hidden>Do not unplug the meter.</p>
+    <details id="job-details"><summary class="soft">Log</summary><pre id="job-log"></pre></details>
+  </section>
+  <p id="error" class="bad" role="alert"></p>
+
+  <section class="card step" id="s1">
+    <div class="num">1</div>
+    <div>
+      <h2>Back up the meter</h2>
+      <p class="soft">Reads the whole memory twice and compares. Parts of it are needed for the new firmware, and it is
+        your way back to stock.</p>
+      <div id="backups"></div>
+      <div class="row">
+        <button id="b-backup">Make a new backup</button>
+        <button id="b-pick-backup">Use a backup file</button>
+        <button id="b-save-backup">Save a copy</button>
+      </div>
+      <p id="backup-note" class="soft"></p>
+    </div>
+  </section>
+
+  <section class="card step" id="s2">
+    <div class="num">2</div>
+    <div>
+      <h2>Get the new firmware</h2>
+      <p id="fw" class="soft"></p>
+      <div class="row">
+        <button id="b-download">Download the latest release</button>
+        <button id="b-pick-fw">Use an app.bin file</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card step" id="s3">
+    <div class="num">3</div>
+    <div>
+      <h2>Combine them</h2>
+      <p id="slot" class="soft"></p>
+      <div class="row">
+        <button id="b-combine">Combine</button>
+        <button id="b-save-slot">Save the combined file</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card step" id="s4">
+    <div class="num">4</div>
+    <div>
+      <h2>Flash the meter</h2>
+      <p class="soft">First checks that the backup is from this meter. After writing, reads everything back and compares
+        before the meter restarts.</p>
+      <label class="check"><input type="checkbox" id="confirm"><span id="confirm-text"></span></label>
+      <div class="row"><button id="b-flash">Flash</button></div>
+    </div>
+  </section>
+
+  <details class="card" id="back" hidden>
+    <summary>Going back to stock</summary>
+    <p>Run this in the firmware folder. It writes your stock backup, including the settings area:</p>
+    <pre id="back-cmd"></pre>
+  </details>
+  <input type="file" id="file" accept=".bin" hidden>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const key = location.hash.slice(1);
+let st = null, online = false, sending = false, picking = "", confirmedFor = "", listKey = "";
+
+async function call(path, options = {}) {
+  const res = await fetch("/api/" + path, { ...options, headers: { "X-Key": key, ...options.headers } });
+  if (!res.ok) throw new Error((await res.json()).error);
+  return res;
+}
+
+async function act(path, body, headers) {
+  if (sending) return;
+  sending = true; $("error").textContent = ""; draw();
+  try { await call(path, { method: "POST", body: body ?? "", headers }); }
+  catch (e) { $("error").textContent = e instanceof TypeError ? "The helper does not answer." : e.message; }
+  sending = false;
+  await refresh();
+}
+
+async function save(which, name) {
+  $("error").textContent = "";
+  try {
+    const url = URL.createObjectURL(await (await call("file/" + which)).blob());
+    const a = Object.assign(document.createElement("a"), { href: url, download: name });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { $("error").textContent = e.message; }
+}
+
+const kb = n => Math.round(n / 1024) + " KB";
+const backupTitle = b => `${b.model}, ${b.stock ? "stock" : "open"} firmware ${b.version}`.trim();
+const current = () => st.backups.find(b => b.id === st.backup);
+
+function drawMeter() {
+  const m = st.meters[0], el = $("meter"), more = $("meter-more");
+  el.className = "";
+  if (!m) {
+    el.textContent = "No meter connected";
+    more.textContent = "Use the side [HID] port and a data cable.";
+  } else if (st.meters.length > 1) {
+    el.textContent = "More than one meter connected";
+    more.textContent = "Leave only the one you want to use.";
+  } else if (m.mode === "bootloader") {
+    el.textContent = "The meter is in its update bootloader";
+    more.textContent = "Unplug it and connect it again without holding the buttons.";
+  } else if (!m.access) {
+    el.textContent = "Meter found, but there is no permission to use it"; el.className = "warn";
+    more.textContent = "Install the udev rules from docs/INSTALL.md §2." + (m.mode === "uboot" ? " Also run: sudo modprobe sg" : "");
+  } else {
+    el.textContent = m.mode === "uboot" ? "Meter connected, in flash mode" : "Meter connected"; el.className = "ok";
+    more.textContent = m.mode === "uboot" ? "Its screen is frozen or dark until it restarts." : m.product;
+  }
+  $("setup").replaceChildren(...st.setup.map(t => Object.assign(document.createElement("p"), { textContent: t })));
+}
+
+function drawBackups(busy) {
+  const k = JSON.stringify([st.backups, st.backup, busy]);
+  if (k === listKey) return;
+  listKey = k;
+  $("backups").replaceChildren(...st.backups.map(b => {
+    const label = document.createElement("label"), radio = document.createElement("input"), text = document.createElement("div");
+    label.className = "pick";
+    Object.assign(radio, { type: "radio", name: "backup", checked: b.id === st.backup, disabled: busy });
+    radio.addEventListener("change", () => act("select", b.id));
+    const title = document.createElement("div"), sub = document.createElement("div");
+    title.textContent = `${backupTitle(b)}, ${new Date(b.time * 1000).toLocaleString()}`;
+    sub.className = "soft name"; sub.textContent = b.name;
+    text.append(title, sub); label.append(radio, text);
+    return label;
+  }));
+}
+
+function draw() {
+  if (!st) return;
+  const job = st.job, running = job?.status === "running", busy = running || sending || !online;
+  const b = current(), fw = st.firmware, slot = st.slot, m = st.meters[0];
+  const ready = st.meters.length === 1 && m.access && m.mode !== "bootloader";
+  drawMeter();
+  drawBackups(busy);
+
+  $("job").hidden = !job;
+  if (job) {
+    $("job-label").textContent = running ? job.label + (job.percent == null ? "…" : ` ${job.percent}%`) : job.message;
+    $("job-label").className = running ? "" : job.status === "done" ? "ok" : "bad";
+    $("job-bar").hidden = !running;
+    if (job.percent == null) $("job-bar").removeAttribute("value"); else $("job-bar").value = job.percent;
+    $("job-warn").hidden = !(running && (job.kind === "flash" || job.kind === "backup"));
+    $("job-details").hidden = !job.log.length;
+    const log = job.log.join("\n"), pre = $("job-log");
+    if (pre.textContent !== log) { pre.textContent = log; pre.scrollTop = pre.scrollHeight; }
+  }
+
+  const note = $("backup-note");
+  note.className = b && !b.stock ? "warn" : "soft";
+  note.textContent = !b ? (st.backups.length ? "Choose the backup of the connected meter." : "No backups yet.")
+    : b.stock ? "Keep it private: it holds the vendor's firmware and this meter's calibration."
+    : "This backup was made with the open firmware. It works for combining, but it cannot bring back stock.";
+  $("fw").textContent = fw ? `${fw.model}, version ${fw.version || "unknown"}, ${kb(fw.size)}. ${fw.source}. ${fw.name}`
+    : b ? `Gets the ${b.model} image from ksstech on GitHub and checks its checksum.` : "Choose a backup first, so the page knows the model.";
+  $("slot").textContent = slot ? `Ready: ${slot.model}, version ${slot.version || "unknown"}, ${kb(slot.size)}.` +
+      (slot.converted ? " The older V2.0.3 layout was converted." : "")
+    : "Puts the new firmware together with the vendor's parts from your backup. The backup file is not changed.";
+  if (confirmedFor !== (slot?.sha256 ?? "")) { confirmedFor = slot?.sha256 ?? ""; $("confirm").checked = false; }
+  $("confirm-text").textContent = `The name printed on my meter is ${slot?.model ?? b?.model ?? "the same as in the backup"}.`;
+
+  const done = [!!b, !!fw, !!slot, job?.kind === "flash" && job.status === "done"];
+  done.forEach((d, i) => $("s" + (i + 1)).classList.toggle("finished", d));
+  const set = (id, on, main) => { $(id).disabled = !on; $(id).classList.toggle("main", !!main); };
+  const next = done.indexOf(false), canWork = !busy && !st.setup.length;
+  set("b-backup", canWork && ready, next === 0 && !st.backups.length);
+  set("b-pick-backup", !busy); set("b-save-backup", !busy && b);
+  set("b-download", !busy && b, next === 1); set("b-pick-fw", !busy && b);
+  set("b-combine", canWork && b && fw, next === 2); set("b-save-slot", !busy && slot);
+  $("confirm").disabled = busy || !slot;
+  set("b-flash", canWork && ready && slot && $("confirm").checked, next === 3);
+
+  $("back").hidden = !(b && b.stock);
+  if (b) $("back-cmd").textContent = `.venv/bin/python scripts/t3_restore_stock.py --backup '${b.path.replaceAll("'", "'\\''")}'`;
+}
+
+async function refresh() {
+  try { st = await (await call("state")).json(); online = true; }
+  catch (e) {
+    online = false;
+    $("meter").textContent = e instanceof TypeError ? "The helper is not running" : e.message;
+    $("meter").className = "bad";
+    $("meter-more").textContent = e instanceof TypeError ? "Start scripts/t3_web_flasher.py again and open its new link." : "";
+    for (const el of document.querySelectorAll("button")) el.disabled = true;
+    return;
+  }
+  draw();
+}
+
+const pick = kind => { picking = kind; $("file").value = ""; $("file").click(); };
+$("file").addEventListener("change", () => {
+  const f = $("file").files[0];
+  if (f) act("upload-" + picking, f, { "X-Name": encodeURIComponent(f.name) });
+});
+$("b-backup").addEventListener("click", () => act("backup"));
+$("b-pick-backup").addEventListener("click", () => pick("backup"));
+$("b-save-backup").addEventListener("click", () => save("backup", current().name));
+$("b-download").addEventListener("click", () => act("download"));
+$("b-pick-fw").addEventListener("click", () => pick("firmware"));
+$("b-combine").addEventListener("click", () => act("combine"));
+$("b-save-slot").addEventListener("click", () => save("combined", `${st.slot.model.toLowerCase()}-${st.slot.version || "slot"}-combined.bin`));
+$("confirm").addEventListener("change", draw);
+$("b-flash").addEventListener("click", () => act("flash", st.slot.model));
+(async function loop() { if (!sending) await refresh(); setTimeout(loop, 700); })();
+</script>
+</body>
+</html>
