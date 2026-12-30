@@ -6,7 +6,7 @@ PYTHON  ?= python3
 OUT_DIR  = ../../build/host
 SHIP_INC = $(OUT_DIR)/scpi_inc
 
-BASE_CPPFLAGS = -I$(SHIP_INC) -DscpiCHAN_MAX=1 \
+BASE_CPPFLAGS = -I$(SHIP_INC) -DscpiCHAN_MAX=2 \
                 -DscpiLINE_MAX=256 -DscpiREPLY_MAX=256 \
                 -DLFS_NAME_MAX=63 -DLFS_NO_MALLOC -DLFS_NO_DEBUG -DLFS_NO_WARN -DLFS_NO_ERROR \
                 -DhelpMAX_TOPICS=16 -DhelpMAX_OVERRIDE=4 -DhelpBLOCK_TEXT=512 -DhelpBLOCK_RUNS=24 -DHELP_NO_MALLOC \
@@ -52,6 +52,7 @@ SCPI_SRCS = \
 	../../firmware/core/t3_popup.c \
 	../../firmware/proto/t3_scpi.c \
 	../../firmware/transport/t3_rx_ring.c \
+	../../firmware/transport/t3_usb_sess.c \
 	../../firmware/ui/t3_gfx_strip.c \
 	../../firmware/ui/t3_ui_style.c \
 	../../firmware/ui/t3_font_smooth.c

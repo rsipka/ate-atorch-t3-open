@@ -52,11 +52,15 @@ sudo usermod -aG docker,plugdev "$USER"
 Install non-root udev rules in `/etc/udev/rules.d/99-atorch-t3.rules`:
 
 ```udev
-# ATORCH T3 stock APP / HID-IAP (0483:5750), running custom firmware (0483:5b50), JieLi BR35 UBOOT (4c4a:2942)
+# ATORCH T3 stock APP / HID-IAP (0483:5750), running custom firmware (0483:5b50, or 0483:6050 with USB SCPI), JieLi BR35 UBOOT (4c4a:2942)
 SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5750", GROUP="plugdev", MODE="0660"
 SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5b50", GROUP="plugdev", MODE="0660"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="6050", GROUP="plugdev", MODE="0660"
 SUBSYSTEM=="usb", ATTR{idVendor}=="4c4a", ATTR{idProduct}=="2942", GROUP="plugdev", MODE="0660"
 SUBSYSTEM=="scsi_generic", ATTRS{idVendor}=="4c4a", ATTRS{idProduct}=="2942", GROUP="plugdev", MODE="0660"
+# USB serial port (SCPI): keep ModemManager away, stable name /dev/ttyT3
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="6050", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="6050", ENV{ID_MM_DEVICE_IGNORE}="1", GROUP="plugdev", MODE="0660", SYMLINK+="ttyT3"
 ```
 
 Reload udev rules and log out/back in so `docker` and `plugdev` group memberships take effect:
@@ -231,7 +235,7 @@ What `t3_flash_slot.py` enforces automatically:
 2. **USB enumeration check:**
    ```bash
    lsusb | grep -i 0483
-   # Running custom firmware (v0.5.1+) enumerates 0483:5b50 (base 0x5750 + SDK HID class offset)
+   # Running custom firmware enumerates 0483:6050 (HID + USB serial port), or 0483:5b50 before USB SCPI was added
    ```
 3. **BLE advertisement check:**
    ```bash
@@ -395,7 +399,7 @@ python3 scripts/t3_ota_push.py --host <pi-host> --port 5027 --app build/app.bin 
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `t3_uboot_probe.py` exits `1` (not found) | Cable not on side `[HID]` port, or bad charge-only cable | Use a data USB-C cable on side `[HID]`; verify `lsusb` shows `0483:5750` or `0483:5b50`. |
+| `t3_uboot_probe.py` exits `1` (not found) | Cable not on side `[HID]` port, or bad charge-only cable | Use a data USB-C cable on side `[HID]`; verify `lsusb` shows `0483:5750`, `0483:5b50` or `0483:6050`. |
 | `t3_uboot_probe.py` exits `2` | `libusb1` backend unavailable | Install `libusb-1.0-0` (or `libusb-package` in `.venv`) and retry. |
 | `t3_uboot_probe.py` exits `3` | Permission / USB open error | Install `/etc/udev/rules.d/99-atorch-t3.rules`, add user to `plugdev`, re-login, and replug USB. |
 | `t3_uboot_probe.py` exits `4` | Unexpected EP0 probe response (expected `8 × 0xFF`) | Confirm compatible stock firmware via `lsusb -v` `iManufacturer`/`iProduct`; power-cycle with Top USB-C IN unplugged. |
@@ -410,4 +414,4 @@ python3 scripts/t3_ota_push.py --host <pi-host> --port 5027 --app build/app.bin 
 | Gateway log shows `UUID absent (GATT cache?)` | BlueZ cached pre-upgrade GATT table | Run `bluetoothctl remove <T3_BLE_MAC>` and restart `t3-ble-gateway.service`. |
 | TCP query returns `BLE not connected` | T3 is powered off or out of BLE range (gateway stands by quietly with zero restarts or error logs; `t3-scpi-healthcheck.py` treats standby as healthy `exit 0`) | Power on the T3; the gateway reconnects automatically and logs a single `BLE connected` event. |
 | TCP client receives `Port already in use` | Another client (or script) holds `:5026` open | Close the other connection or wait `60 s` (`client_timeout_sec`) for idle disconnect. |
-| `t3_uboot_probe.py` / `t3_flash_slot.py` fails with `Resource busy` (`EBUSY`) or missing `/dev/sg*` while `lsusb -t` shows `Driver=usbfs` | VirtualHere Server (`vhusbd` on `:7575`) claimed the T3 for a remote client | Release the device in the VirtualHere client, or add `0483/5750,0483/5b50,4c4a/2942` to `IgnoredDevices` in `/usr/local/etc/virtualhere/config.ini` (see [docs/scpi/pi-gateway.md](scpi/pi-gateway.md) §8). |
+| `t3_uboot_probe.py` / `t3_flash_slot.py` fails with `Resource busy` (`EBUSY`) or missing `/dev/sg*` while `lsusb -t` shows `Driver=usbfs` | VirtualHere Server (`vhusbd` on `:7575`) claimed the T3 for a remote client | Release the device in the VirtualHere client, or add `0483/5750,0483/5b50,0483/6050,4c4a/2942` to `IgnoredDevices` in `/usr/local/etc/virtualhere/config.ini` (see [docs/scpi/pi-gateway.md](scpi/pi-gateway.md) §8). |

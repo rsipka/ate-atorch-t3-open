@@ -6,6 +6,7 @@
 #include "system/includes.h"
 #include "t3_ble_scpi.h"
 #include "t3_rx_ring.h"
+#include "t3_usb_scpi.h"
 #include "t3_scpi.h"
 #include "t3_sampler.h"
 #include "t3_evlog.h"
@@ -217,7 +218,8 @@ static int ble_nus_write(const void *data, int len, void *ud)
 static __attribute__((noinline)) void scpi_task(void *priv)
 {
     (void)priv;
-    t3_scpi_chan_init(&s_ble_chan, 0, ble_nus_write, NULL);
+    t3_scpi_chan_init(&s_ble_chan, T3_SCPI_CHAN_BLE, ble_nus_write, NULL);
+    t3_usb_scpi_task_init();
     t3_sampler_fs_boot_init();
 
     uint32_t last_log_tx_ms = t3_now_ms() - 100U;
@@ -247,6 +249,11 @@ static __attribute__((noinline)) void scpi_task(void *priv)
             } else {
                 t3_scpi_chan_feed(&s_ble_chan, &b, 1);
             }
+        }
+
+        /* Then a few packets from the USB channel; the BLE ring is drained again before the next ones */
+        if (t3_usb_scpi_poll()) {
+            skip_pend = 1U;
         }
 
         /* Priority 2: rate-limited (<= 10 notifies/s, 1 per turn) 6E400004 event log notify.
@@ -415,6 +422,7 @@ int t3_ble_scpi_start(void)
     t3_rx_ring_init(&s_rx_ring, s_rx_buf, RX_RING_SIZE);
     os_sem_create(&s_rx_sem, 0);
     os_sem_create(&s_tx_sem, 0);
+    t3_usb_scpi_init();
     return task_create(scpi_task_entry, NULL, "t3_scpi");
 }
 

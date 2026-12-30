@@ -25,6 +25,7 @@
 #include "t3_board.h"
 #include "t3_bsp.h"
 #include "t3_ble_scpi.h"
+#include "t3_usb_scpi.h"
 #include "t3_ui.h"
 #include "t3_scpi.h"
 extern char report_bss_size[];
@@ -171,7 +172,7 @@ static uint16_t           s_popup_pending_vib_ms = 0U;
 static t3_adv_state_t     s_adv;   /* 108 B static RAM, 0 B heap (C2-isolated advisory) */
 static uint32_t           s_adv_seq = 0U;
 static t3_hid_adv_t       s_hid_adv; /* P4 D9: 12 B USB [HID] boot + attach advisory state */
-static volatile uint8_t   s_rem_locked = 0U; /* P4 D12: explicit remote lock (volatile, clears on *RST/BLE disc/3s hold) */
+static t3_rem_lock_t      s_rem_lock; /* P4 D12: explicit remote lock (clears on *RST/transport disconnect/3s hold) */
 static t3_lock_ui_t       s_lock_ui;         /* P4 D12: 8 B blocked-tap cooldown state */
 static volatile uint8_t   s_diag_unlocked = 0U; /* P2b / D10: boots locked, cleared on *RST */
 /* G2: dirty flags for persistent DIAG side effects restored on lock and *RST */
@@ -2056,10 +2057,7 @@ void t3_sampler_reset_defaults(void)
         t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "DIAG_MODE", 0, 1);
     }
     /* P4 / D12: *RST clears explicit remote touch lock (auto-locks already aborted above) */
-    if (s_rem_locked) {
-        s_rem_locked = 0U;
-        t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "REM_LOCK", 0, (int32_t)T3_LOCK_SRC_RST);
-    }
+    (void)t3_sampler_set_remote_lock(0U, (uint8_t)T3_LOCK_SRC_RST);
     os_mutex_pend(&s_snap_mutex, 0);
     t3_adv_clear(&s_adv);
     s_adv_seq++;
@@ -2223,17 +2221,14 @@ uint8_t t3_sampler_get_lock_mask(void)
     uint8_t i2c_run = (s_i2c_stress.state == T3_I2C_STRESS_RUNNING) ? 1U : 0U;
     uint8_t aud_cap = t3_audio_cap_is_active() ? 1U : 0U;
     uint8_t aud_bn  = t3_ble_scpi_diag_aud_bench_is_active() ? 1U : 0U;
-    return t3_lock_eval(s_rem_locked ? 1U : 0U, i2c_run, aud_cap, aud_bn);
+    return t3_lock_eval(t3_rem_lock_get(&s_rem_lock), i2c_run, aud_cap, aud_bn);
 }
 
 int t3_sampler_set_remote_lock(uint8_t locked, uint8_t src)
 {
-    uint8_t want = locked ? 1U : 0U;
-    uint8_t prev = s_rem_locked;
-    s_rem_locked = want;
-    if (want != prev) {
+    if (t3_rem_lock_set(&s_rem_lock, locked, src)) {
         t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "REM_LOCK",
-                             (int32_t)want, (int32_t)src);
+                             locked ? 1 : 0, (int32_t)src);
     }
     return 0;
 }
@@ -2242,11 +2237,12 @@ void t3_sampler_on_ble_disconnect(void)
 {
     /* Fast, non-blocking path called from btstack disconnect callback (no mutex) */
     s_ota.cancel = 1U; /* unblock any running SYST:OTA:VERify? within <= 20 ms */
-    if (s_rem_locked) {
-        s_rem_locked = 0U;
-        t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "REM_LOCK",
-                             0, (int32_t)T3_LOCK_SRC_BLE_DISC);
-    }
+    (void)t3_sampler_set_remote_lock(0U, (uint8_t)T3_LOCK_SRC_BLE_DISC);
+}
+
+void t3_sampler_on_usb_disconnect(void)
+{
+    (void)t3_sampler_set_remote_lock(0U, (uint8_t)T3_LOCK_SRC_USB_DISC);
 }
 
 void t3_sampler_lock_on_blocked_input(void)
@@ -2266,7 +2262,7 @@ int t3_sampler_lock_on_hold_3s(void)
     uint8_t mask = t3_sampler_get_lock_mask();
     if (mask == T3_LOCK_NONE) return 0;
     uint32_t now_ms = t3_now_ms();
-    uint8_t rem = s_rem_locked ? 1U : 0U;
+    uint8_t rem = t3_rem_lock_get(&s_rem_lock);
     os_mutex_pend(&s_snap_mutex, 0);
     int rc = t3_lock_ui_on_hold_3s(mask, &rem, &s_adv, &s_popup, now_ms);
     if (rc > 0) {
@@ -2274,9 +2270,7 @@ int t3_sampler_lock_on_hold_3s(void)
     }
     os_mutex_post(&s_snap_mutex);
     if (rc == 2) {
-        s_rem_locked = 0U;
-        t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "REM_LOCK",
-                             0, (int32_t)T3_LOCK_SRC_LOCAL_3S);
+        (void)t3_sampler_set_remote_lock(0U, (uint8_t)T3_LOCK_SRC_LOCAL_3S);
     }
     return rc;
 }
@@ -3745,7 +3739,7 @@ static int ops_diag_get_mem(void *ctx, char *buf, size_t cap)
                               sizeof(s_fs_mutex) + sizeof(s_fs)) +
                    t3_audio_static_ram_bytes();
     mc.ui_b      = t3_ui_static_ram_bytes();
-    mc.ble_b     = t3_ble_scpi_static_ram_bytes();
+    mc.ble_b     = t3_ble_scpi_static_ram_bytes() + t3_usb_scpi_static_ram_bytes();
     mc.scpi_b    = t3_scpi_static_ram_bytes();
     mc.evlog_b   = (uint32_t)sizeof(s_evlog);
     /* F1 task stacks in task_info[] (apply_f1_overlay.py): (1024 + 512 + 1536 + 1024) * 4 B */

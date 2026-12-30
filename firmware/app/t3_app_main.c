@@ -60,7 +60,7 @@ void t3_app_start(void *lcd_cfg)
     t3_scpi_config_t scpi_cfg = {
         .serial     = serial,
         .fw_version = T3_FW_VERSION,
-        .num_chans  = 1,
+        .num_chans  = 2, /* BLE NUS and USB CDC */
         .meas_ops   = t3_sampler_get_meas_ops(),
         .meas_ctx   = NULL,
     };

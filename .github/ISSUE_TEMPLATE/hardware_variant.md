@@ -9,7 +9,7 @@ labels: hardware
 
 ### Device Identification (Safe Metadata Only)
 - **Stock firmware version from `t3_uboot_probe.py --probe`:** (e.g. `ATORCH T3 V2.0.4`)
-- **USB VID:PID from `lsusb`:** (e.g. `0483:5750` stock / `0483:5b50` running)
+- **USB VID:PID from `lsusb`:** (e.g. `0483:5750` stock / `0483:5b50` or `0483:6050` running)
 - **Barometer sensor (if known):** `ENS220` (`0x20`) / `BMP280` (`0x77`) / other / unknown
 - **Flash JEDEC ID / chip key (if observed in UBOOT output):**
 

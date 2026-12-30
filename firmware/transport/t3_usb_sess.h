@@ -1,0 +1,68 @@
+/*
+ * ATORCH T3 Open Firmware — USB CDC-ACM SCPI session & bounded TX logic (pure C99, host-tested)
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+#ifndef T3_USB_SESS_H
+#define T3_USB_SESS_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define T3_USB_PKT_MAX        64U     /* full-speed bulk packet; never pass more to the USB library */
+#define T3_USB_TX_BUDGET_US   500000U /* total time one received packet's replies may wait for the host */
+
+typedef enum {
+    T3_USB_EV_NONE = 0,
+    T3_USB_EV_OPEN,   /* new session: the host has raised DTR */
+    T3_USB_EV_CLOSE   /* DTR dropped, bus reset, attach or detach */
+} t3_usb_ev_t;
+
+typedef struct {
+    /* Written by the USB interrupt (stop also clears dtr) */
+    volatile uint8_t  dtr;
+    volatile uint8_t  dtr_seen;  /* the host uses DTR; until then replies are sent without it */
+    volatile uint16_t irq_gen;
+    /* Written by the USB stack task only */
+    volatile uint8_t  online;
+    volatile uint16_t task_gen;
+    /* Used by the SCPI task only */
+    uint16_t seen_irq;
+    uint16_t seen_task;
+    uint32_t waited_us;
+    uint8_t  drop;               /* rest of the replies to the current packet is discarded */
+    uint8_t  stalled;            /* the host stopped reading: do not wait again until it reads */
+    uint8_t  mid_line;           /* the last byte sent was not LF */
+    uint8_t  need_lf;            /* send LF before the next reply */
+} t3_usb_sess_t;
+
+typedef struct {
+    /* Queue one packet (n <= 64; n = 0 is a zero-length packet): 0 queued, 1 busy, -1 not connected. */
+    int      (*try_send)(const uint8_t *p, uint16_t n);
+    /* Wait a little (step counts up from 0 for each packet); returns the time waited in us. */
+    uint32_t (*wait)(uint32_t step);
+} t3_usb_io_t;
+
+void t3_usb_sess_init(t3_usb_sess_t *s);
+
+/* USB interrupt */
+void t3_usb_sess_line_state(t3_usb_sess_t *s, uint16_t value); /* SET_CONTROL_LINE_STATE wValue */
+void t3_usb_sess_bus_reset(t3_usb_sess_t *s);
+
+/* USB stack task */
+void t3_usb_sess_start(t3_usb_sess_t *s);
+void t3_usb_sess_stop(t3_usb_sess_t *s);
+
+/* SCPI task */
+t3_usb_ev_t t3_usb_sess_peek_event(const t3_usb_sess_t *s);
+t3_usb_ev_t t3_usb_sess_take_event(t3_usb_sess_t *s);
+void        t3_usb_sess_rx_begin(t3_usb_sess_t *s); /* before the commands of one packet run */
+uint32_t    t3_usb_sess_write(t3_usb_sess_t *s, const t3_usb_io_t *io, const uint8_t *p, int len);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* T3_USB_SESS_H */

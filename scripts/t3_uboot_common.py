@@ -17,7 +17,7 @@ TOOL_DIR = REPO_ROOT / "third_party" / "jl-uboot-tool"
 PROBE_SCRIPT = REPO_ROOT / "scripts" / "t3_uboot_probe.py"
 
 T3_VID = 0x0483
-T3_PIDS = (0x5750, 0x5B50)
+T3_PIDS = (0x5750, 0x5B50, 0x6050)  # stock, custom (HID), custom with the USB serial port
 
 DEFAULT_FLASH_SIZE = 0x200000  # 2 MiB full SPI NOR backup
 APP_SLOT_OFFSET = 0x5000

@@ -95,6 +95,15 @@ def _build_synthetic_2mb_backup(mac6_le: bytes = b"\x01\x00\x00\x00\x00\x02",
 
 
 class TestUbootCommon(unittest.TestCase):
+    def test_probe_accepts_every_running_firmware_id(self) -> None:
+        # base 0x5750; the SDK adds bit + 1 to the high byte for each class: HID = bit 3, CDC = bit 4
+        hid = 0x5750 + (4 << 8)
+        self.assertEqual(uboot_common.T3_PIDS, (0x5750, hid, hid + (5 << 8)))
+        for doc in ("INSTALL.md", "BUILD-ENVIRONMENT.md"):
+            text = (REPO_ROOT / "docs" / doc).read_text(encoding="utf-8")
+            for pid in uboot_common.T3_PIDS:
+                self.assertIn(f'ATTR{{idProduct}}=="{pid:04x}", GROUP="plugdev"', text)
+
     def test_sha256_file_matches_hashlib(self) -> None:
         payload = b"ATORCH-T3-AC707N" * 8192  # > 64 KiB chunk size
         with tempfile.TemporaryDirectory() as td:

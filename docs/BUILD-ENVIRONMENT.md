@@ -23,11 +23,15 @@ For the full end-to-end step-by-step installation guide (including recovery and 
 Install `/etc/udev/rules.d/99-atorch-t3.rules` and add your login user to the `plugdev` group (`sudo usermod -aG plugdev "$USER"`, then re-login) so backup and flash commands run without `root`:
 
 ```udev
-# ATORCH T3 APP / HID-IAP (0483:5750), running custom USB live-log (0483:5b50), JieLi BR35 UBOOT (4c4a:2942)
+# ATORCH T3 APP / HID-IAP (0483:5750), running custom USB live-log (0483:5b50, or 0483:6050 with USB SCPI), JieLi BR35 UBOOT (4c4a:2942)
 SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5750", GROUP="plugdev", MODE="0660"
 SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5b50", GROUP="plugdev", MODE="0660"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="6050", GROUP="plugdev", MODE="0660"
 SUBSYSTEM=="usb", ATTR{idVendor}=="4c4a", ATTR{idProduct}=="2942", GROUP="plugdev", MODE="0660"
 SUBSYSTEM=="scsi_generic", ATTRS{idVendor}=="4c4a", ATTRS{idProduct}=="2942", GROUP="plugdev", MODE="0660"
+# USB serial port (SCPI): keep ModemManager away, stable name /dev/ttyT3
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="6050", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="6050", ENV{ID_MM_DEVICE_IGNORE}="1", GROUP="plugdev", MODE="0660", SYMLINK+="ttyT3"
 ```
 
 Reload rules:

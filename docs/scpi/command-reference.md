@@ -1,6 +1,7 @@
 # SCPI Command Reference — ATORCH T3 Open Firmware
 
 **Transport:** BLE Nordic UART Service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`, RX `...0002`, TX `...0003`, Event Log Notify `...0004`, Audio Capture Notify `...0005`, MTU `23..517 B`, BLE local name `T3_MTR`; legacy ATorch `0xFFE0` binary GATT service removed in `v0.6.0`) bridged to LAN raw TCP **`<pi-host>:5026`** (`TCPIP::<pi-host>::5026::SOCKET`). Reply notifications are chunked to `min(MTU - 3, 244) B`; a peer stalled `> 500 ms` drops the remainder of the reply.  
+**Second transport — USB serial:** the side `[HID]` USB-C port is also a USB serial port (CDC-ACM, `0483:6050`, `/dev/ttyACM*` on Linux; any baud rate). See §1c.  
 **Line termination & limits:** `LF` (`\n`), `CR` (`\r`), or `CR LF` (`\r\n`) end a line (`\n` emitted on output); empty lines are ignored and backspace (`0x08`/`0x7F`) edits the line. Max `256` characters per line (longer lines or a `512 B` BLE RX ring overflow queue `-363`, run nothing, and emit no reply line); other control characters reject the line with `-102` and emit no reply line. After a `512 B` RX ring overflow, the ring drops incoming bytes until it sees an `LF` (`\n`), so a client using `CR`-only line termination loses subsequent lines until an `LF` arrives. Multiple commands on one line are separated by `;` (not inside quotes; note that either `"` or `'` toggles quote state). Dispatched queries normally return one line (empty line on error, error queued) with a `255`-character reply cap (longer output is truncated); the exception is `SYSTem:HELP:HEADers?`, which streams all registered headers with no `255`-character cap. Error queue depth is `16` (overflow replaces the last entry with `-350`).  
 **Engine:** `third_party/scpi` (`ksstech/scpi`, `MIT`, commit `fd386a8`), registered in [t3_scpi.c](../../firmware/proto/t3_scpi.c).
 
@@ -13,7 +14,7 @@
 | `*IDN?` | `ATORCH,T3,<SERIAL>,0.5.3-scpi` — `<SERIAL>` is the Bluetooth MAC as 12 uppercase hex digits, or `000001` if the MAC is all-zero/all-FF. Single unified firmware build (`0.5.3-scpi`). |
 | `*RST` | Device reset (error queue, ESR, ESE, SRE, and STATus enables unchanged). Sets INA226 AVG to `4`, `CTIMe` to `1100,1100`, `DEADband` to `1.00 mA`, and `SAMPling:RATE` to `100 Hz`; performs `SENS:ACC:RES` (Ah, Wh, load runtime, session time, session extrema and peak timestamps, graph history, loop watermark, sampled heap floor; logs `ACC_RESET`); hard-aborts any audio capture and disarms local `REC ARM` (`REC_DISARM`, `v2=2`); sets `SENS:MIC:STAT OFF`; resets `SENS:MIC:SRAT`/`DCC`/`FFT:SIZE`/`FFT:WIND` to `16000`/`8`/`256`/`HANN` (each change logs `CFG_MIC_*`, `v2=0`); clears the orientation tare (`REL0`); closes any `DISPlay:TEXT` popup and resets `ACK=0` (logs `POPUP_CLR`, `v1=1`, only if a popup was open); aborts any active I²C stress, audio bench, or wake probe; re-locks `SYSTem:DIAGnostic` to `0` (`DIAG_MODE`, `v1=0,v2=1` if previously unlocked), clears explicit `SYSTem:LOCK` (`REM_LOCK`, `v1=0,v2=1` if previously locked), clears any advisory popup, resets `SYSTem:DEBug:LEVel` to `0` (`CFG_DBG_LVL`, `v1=0,v2=1` if non-zero), stops any active `DATA:LOG` session (flushing staged records and logging `LOG_STOP`, `v2=2`), and resets `DATA:LOG:EVENts OFF` (`CFG_LOG_EVT`, `v1=0,v2=1` if previously `ON`). Unchanged: `SENS:VIB:STAT`/`RANG`/`THR`, `SENS:MIC:GAIN`/`LIM`/`HYST`/`DWEL`, `AUD:CAP:MODE`/`FORM`/`DUR`, `DATA:LOG:INTerval`/`MODE`/`MAXSize` and saved `/log/*` files on LittleFS, `SENS:ACC:CAL` & `SENS:RIPP:CAL` (active RAM + persisted `T3C1` flash), current-zero offset, QNH reference, display rotation, `HOME` layout, colour theme and font, wall clock, event log. Failures log `RST_CAP_ERR` / `RST_MIC_ERR`. |
 | `*CLS` | Clear error queue, ESR, and OPER/QUES event registers of this channel; ESE/SRE unchanged |
-| `*ESE <n>` / `*ESE?` | Standard Event Status Enable register (`0..255`, `-222` outside; power-on `0` on the BLE channel) |
+| `*ESE <n>` / `*ESE?` | Standard Event Status Enable register (`0..255`, `-222` outside; power-on `0` on each channel) |
 | `*ESR?` | Standard Event Status Register (read & clear) |
 | `*OPC` / `*OPC?` | `*OPC` sets ESR bit 0; `*OPC?` returns `1` (device has no pending-operation hook) |
 | `*SRE <n>` / `*SRE?` | Service Request Enable register (`0..255`, `-222` outside; bit 6 ignored) |
@@ -36,6 +37,20 @@
 | `STATus:QUEStionable:CONDition?` | query | QUES condition register (`0`) |
 | `STATus:QUEStionable:ENABle <0..65535>` / `?` | set / query | QUES enable register (bit 15 dropped) |
 | `STATus:PRESet` | set | Reset OPER and QUES enable registers to `0` |
+
+---
+
+## 1c. SCPI over USB Serial
+
+> **Ground warning:** USB connects the meter's ground to the computer's ground. Do not connect the side port to a computer during a measurement without a USB isolator.
+
+- Same commands and line rules as BLE. Each query returns one `LF`-ended line; there is no echo and no banner. Commands from BLE and USB run one at a time in the same task.
+- Each transport has its own input line, error queue, `ESR`/`ESE`/`SRE` and `STATus` registers. Everything else is shared: `*RST`, `SYSTem:DIAGnostic`, all settings, and the event log (an entry read with `SYSTem:LOG:POP?` on one transport is gone for the other).
+- BLE only (`-221` on USB): `SYSTem:OTA:BEGin`/`DATA`/`COMMit`/`ABORt`, `AUDio:CAPture:STARt` and `DIAG:AUDio:BENCh <len>,<ms>`. Their queries work on USB. Event log and audio notifications are sent over BLE only.
+- The BLE peer-MAC allowlist does not apply to USB.
+- A session starts when the host raises DTR (opens the port) and ends when it drops DTR or the cable is unplugged (event log: `USB_CONN` / `USB_DISC`). At either point an unfinished line and unread replies are dropped, and a `SYSTem:LOCK` set over USB is released. The error queue is kept.
+- If the host stops reading, replies wait at most `500 ms` in total, then the rest is dropped (`USB_TX_STALL` in the event log). BLE commands wait during that time.
+- On Linux, set raw mode without echo before you use shell tools: `stty -F /dev/ttyACM0 raw -echo`. Otherwise the terminal driver sends the replies back as commands. Install the udev rules from [INSTALL.md](../INSTALL.md) §2 so that ModemManager does not probe the port.
 
 ---
 
@@ -72,7 +87,7 @@
 | `SYSTem:DIAGnostic:MEMory:PEAK?` | `FREE=...,FLOOR=...,PEAK_USED=...,TOTAL=...,PORT_FREE=...,PORT_MIN=...,PORT_PEAK=...,SAME=0\|1,PROBES=...` — read-only boot-lifetime heap floor (1 Hz samples + event probes after OTA verify/commit and audio allocations; **never** reset by `*RST` or `SENS:ACC:RES`), plus `xPortGetFreeHeapSize()` / `xPortGetMinimumEverFreeHeapSize()` (`SAME=1` when `PORT_FREE == FREE` back-to-back) | `-200` |
 | `SYSTem:DIAGnostic:STACk?` | `SAMPLER=<used>/<free>/<size>/<sat>,AUDIO=...,SCPI=...,UI=...` — read-only per-task stack high-water mark in bytes combining kernel context-switch HWM (`task_info` max depth + TCB saved SP, zero cross-task stack reads) with zero-allocation intra-task leaf `SP` watermarks (`used` = peak used bytes, `free` = `size - used`, `size` = configured stack bytes, `sat` = `1` if `used >= size - 64`) | `-200` |
 | `SYSTem:DEBug:LEVel <0..3\|OFF\|ERR\|INFO\|VERB>` / `?` | Runtime serial debug verbosity (`0`=OFF/quiet default, `1`=ERR, `2`=INFO, `3`=VERB; query returns `0..3`; logs `CFG_DBG_LVL`; resets to `0` on boot/`*RST`) | `-222` numeric out of range, `-224` bad token |
-| `SYSTem:LOCK[:STATe] <ON\|OFF\|1\|0>` / `?` | Explicit remote local touch/button lockout (`1` sets `REMOTE`; `?` returns effective `0\|1` including automatic busy locks `I2C_STRESS`, `AUD_CAP`, `AUD_BENCH`). Volatile: clears on `*RST`, BLE disconnect, or local `>= 3.0 s` continuous screen hold (never blocks `DISPlay:TEXT` operator ACK, C2 advisory dismissal, `L+R` UBOOT chord, or remote `DIAG:TOUCh`/`KEY`/`UI:PAGE`). Shows a red padlock in the top bar; blocked taps/presses make it blink and show a rate-limited (`<= 1/5 s`) C2-safe advisory. Logs `REM_LOCK`. | `-224` invalid token |
+| `SYSTem:LOCK[:STATe] <ON\|OFF\|1\|0>` / `?` | Explicit remote local touch/button lockout (`1` sets `REMOTE`; `?` returns effective `0\|1` including automatic busy locks `I2C_STRESS`, `AUD_CAP`, `AUD_BENCH`). Volatile: clears on `*RST`, when the transport that set it disconnects (BLE link lost, USB port closed or unplugged), or local `>= 3.0 s` continuous screen hold (never blocks `DISPlay:TEXT` operator ACK, C2 advisory dismissal, `L+R` UBOOT chord, or remote `DIAG:TOUCh`/`KEY`/`UI:PAGE`). Shows a red padlock in the top bar; blocked taps/presses make it blink and show a rate-limited (`<= 1/5 s`) C2-safe advisory. Logs `REM_LOCK`. | `-224` invalid token |
 | `SYSTem:LOCK:REASon?` | `NONE` or comma-separated active lockout triggers (`REMOTE`, `I2C_STRESS`, `AUD_CAP`, `AUD_BENCH`) | `-200` |
 | `SYSTem:LOG:COUNt?` | `<queued>,<total_drops>` — currently buffered MPSC circular event count (incl. leading `EVLOG_DROP` when pending) and cumulative evicted count | `-200` |
 | `SYSTem:LOG:POP?` | Pop next event (`<ts_ms>,<synced>,<sev>,<src>,<tag>,<v1>,<v2>`) or `EMPTY` (overwrite-oldest 64-slot ring; after evictions, `<ts_ms>,<synced>,4,SYS,EVLOG_DROP,<dropped_count>,0` is emitted first; shared consumer with `6E400004` notify) | `-200` |

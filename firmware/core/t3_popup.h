@@ -121,6 +121,20 @@ int  t3_hid_adv_step(t3_hid_adv_t *h, t3_adv_state_t *adv, const t3_popup_state_
 #define T3_LOCK_SRC_RST          1U
 #define T3_LOCK_SRC_LOCAL_3S     2U
 #define T3_LOCK_SRC_BLE_DISC     3U
+#define T3_LOCK_SRC_USB          4U
+#define T3_LOCK_SRC_USB_DISC     5U
+
+/* Explicit remote lock, held separately by each SCPI transport. One byte per owner, so the BLE and
+ * SCPI tasks need no lock between them. */
+typedef struct {
+    volatile uint8_t ble;
+    volatile uint8_t usb;
+} t3_rem_lock_t;
+
+uint8_t t3_rem_lock_get(const t3_rem_lock_t *l);
+/* ON locks for the transport in src. OFF, *RST and a local hold clear every owner; a disconnect clears
+ * only its own. Returns 1 if the effective state changed. */
+uint8_t t3_rem_lock_set(t3_rem_lock_t *l, uint8_t locked, uint8_t src);
 
 #define T3_LOCK_HOLD_MS          3000U /* >= 3.0 s continuous screen touch hold emergency unlock */
 #define T3_LOCK_ADV_AUTO_MS      2000U /* 2 s blocked-tap / unlock advisory */

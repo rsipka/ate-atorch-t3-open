@@ -124,6 +124,7 @@ int  t3_sampler_adv_dismiss(void);
 uint8_t t3_sampler_get_lock_mask(void);
 int     t3_sampler_set_remote_lock(uint8_t locked, uint8_t src);
 void    t3_sampler_on_ble_disconnect(void);
+void    t3_sampler_on_usb_disconnect(void);
 void    t3_sampler_lock_on_blocked_input(void);
 int     t3_sampler_lock_on_hold_3s(void);
 

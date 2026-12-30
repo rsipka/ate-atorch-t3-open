@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 Copyright (c) 2026 - André M Maree / KSS Technologies (Pty) Ltd.
 
 Protocol (verified against Open-Atorch-T3 enter_uboot.py):
-  - Device in APP mode: VID 0x0483, PID 0x5750 (stock) or 0x5B50 (custom)
+  - Device in APP mode: VID 0x0483, PID 0x5750 (stock), 0x5B50 (custom) or 0x6050 (custom with USB SCPI)
   - Control transfer IN: bmRequestType=0x83, bRequest=0x00, wValue=0x00FC, wIndex=0x00FE
   - wLength=8 -> passive probe; returns 8x 0xFF if UBOOT jump hook is present
   - wLength=0 -> reboots into BR35UBOOT1.00 (VID 0x4C4A, PID 0x2942)
@@ -50,7 +50,7 @@ def main() -> int:
 
     if dev is None:
         print(
-            f"[t3_uboot_probe] No ATORCH T3 in APP mode (VID=0x{T3_VID:04X}, PID=0x5750/0x5B50) found.\n"
+            f"[t3_uboot_probe] No ATORCH T3 in APP mode (VID=0x{T3_VID:04X}, PID=0x5750/0x5B50/0x6050) found.\n"
             "  If already in UBOOT, check VID=0x4C4A PID=0x2942 (BR35UBOOT1.00).",
             file=sys.stderr,
         )

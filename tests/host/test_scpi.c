@@ -11,6 +11,7 @@
 
 #include "t3_scpi.h"
 #include "t3_rx_ring.h"
+#include "t3_usb_sess.h"
 #include "t3_i2c_diag.h"
 #include "t3_dbg.h"
 #include "t3_version.h"
@@ -278,7 +279,7 @@ typedef struct {
     uint16_t           samp_rate_hz;
     uint8_t            diag_unlocked;
     uint8_t            dbg_level;
-    uint8_t            rem_locked;
+    t3_rem_lock_t      rem_lock;
     uint8_t            aud_bench_active;
     int                diag_locked_calls;
     int32_t            diag_last_locked_cmd;
@@ -484,8 +485,7 @@ static int mock_reset_def(void *ctx)
     mock_diag_restore_side_effects(m);
     m->aud_state     = T3_AUD_STATE_IDLE;
     m->diag_unlocked = 0U;
-    if (m->rem_locked) {
-        m->rem_locked = 0U;
+    if (t3_rem_lock_set(&m->rem_lock, 0U, (uint8_t)T3_LOCK_SRC_RST)) {
         t3_evlog_push(&m->evlog, t3_time_uptime_ms(&m->time_st, m->now_raw_ms), 0,
                       T3_EVSEV_NOTICE, T3_EVSRC_SYS, "REM_LOCK", 0, (int32_t)T3_LOCK_SRC_RST);
     }
@@ -951,16 +951,14 @@ static int mock_dbg_get_level(void *ctx, uint8_t *level)
 static uint8_t mock_lock_mask(const mock_state_t *m)
 {
     uint8_t aud_cap = (m->aud_state != T3_AUD_STATE_IDLE) ? 1U : 0U;
-    return t3_lock_eval(m->rem_locked, m->i2c_running, aud_cap, m->aud_bench_active);
+    return t3_lock_eval(t3_rem_lock_get(&m->rem_lock), m->i2c_running, aud_cap, m->aud_bench_active);
 }
 
 static int mock_lock_set_remote(void *ctx, uint8_t locked, uint8_t src)
 {
     mock_state_t *m = (mock_state_t *)ctx;
     uint8_t want = locked ? 1U : 0U;
-    uint8_t prev = m->rem_locked;
-    m->rem_locked = want;
-    if (want != prev) {
+    if (t3_rem_lock_set(&m->rem_lock, locked, src)) {
         t3_evlog_push(&m->evlog, t3_time_uptime_ms(&m->time_st, m->now_raw_ms), 0,
                       T3_EVSEV_NOTICE, T3_EVSRC_SYS, "REM_LOCK", (int32_t)want, (int32_t)src);
     }
@@ -1725,6 +1723,147 @@ static void cap_clear(tx_capture_t *c)
 
 static int g_pass = 0;
 
+/* --- USB CDC session & bounded TX (fake endpoint) --- */
+static struct {
+    t3_usb_sess_t *s;
+    uint8_t  out[1024];
+    size_t   len;
+    int      pkts, zlps, max_pkt;
+    int      busy;        /* the host is not reading */
+    int      busy_after;  /* stop reading after this many packets (-1 = never) */
+    uint32_t busy_steps;  /* polls needed before each packet is taken */
+    uint32_t polls;
+    int      close_in_wait;
+    uint32_t waited_us;
+} s_uep;
+
+static int uep_try(const uint8_t *p, uint16_t n)
+{
+    if (s_uep.busy || s_uep.polls++ < s_uep.busy_steps) return 1;
+    s_uep.polls = 0U;
+    if (n == 0U) s_uep.zlps++;
+    if (n > 0U) memcpy(s_uep.out + s_uep.len, p, n);
+    s_uep.len += n;
+    if ((int)n > s_uep.max_pkt) s_uep.max_pkt = (int)n;
+    s_uep.pkts++;
+    if (s_uep.busy_after >= 0 && s_uep.pkts >= s_uep.busy_after) s_uep.busy = 1;
+    return 0;
+}
+
+static uint32_t uep_wait(uint32_t step)
+{
+    uint32_t us = (step < 40U) ? 50U : 10000U;
+    s_uep.waited_us += us;
+    if (s_uep.close_in_wait) {
+        t3_usb_sess_line_state(s_uep.s, 0U);
+        t3_usb_sess_line_state(s_uep.s, 1U); /* closed and opened again */
+        s_uep.busy = 0;
+    }
+    return us;
+}
+
+static void uep_reset(void)
+{
+    t3_usb_sess_t *s = s_uep.s;
+    memset(&s_uep, 0, sizeof(s_uep));
+    s_uep.s = s;
+    s_uep.busy_after = -1;
+}
+
+static void test_usb_sess(void)
+{
+    static const t3_usb_io_t io = { uep_try, uep_wait };
+    t3_usb_sess_t s;
+    uint8_t msg[256];
+    memset(&s, 0, sizeof(s));
+    s_uep.s = &s;
+    uep_reset();
+    for (size_t i = 0; i < sizeof(msg); i++) msg[i] = (uint8_t)('A' + i % 26U);
+
+    /* Events that came before the task started are not lost: the cable may be in at power-on */
+    t3_usb_sess_start(&s);
+    t3_usb_sess_line_state(&s, 3U);
+    t3_usb_sess_init(&s);
+    assert(s.online && s.dtr);
+    t3_usb_sess_rx_begin(&s);
+    assert(t3_usb_sess_write(&s, &io, (const uint8_t *)"1\n", 2) == 2U && s_uep.len == 2U);
+
+    /* Packets of at most 64 bytes; a zero-length packet only after a full last one */
+    const int lens[] = { 1, 63, 64, 65, 128, 200 };
+    for (size_t i = 0; i < sizeof(lens) / sizeof(lens[0]); i++) {
+        uep_reset();
+        s_uep.busy_steps = 3U;
+        msg[lens[i] - 1] = '\n';
+        t3_usb_sess_rx_begin(&s);
+        assert(t3_usb_sess_write(&s, &io, msg, lens[i]) == (uint32_t)lens[i]);
+        assert(s_uep.len == (size_t)lens[i] && memcmp(s_uep.out, msg, s_uep.len) == 0);
+        assert(s_uep.max_pkt <= 64 && s_uep.zlps == ((lens[i] % 64) == 0 ? 1 : 0));
+        msg[lens[i] - 1] = 'x';
+    }
+
+    /* A host that stops reading costs one bounded wait, then nothing until it reads again */
+    uep_reset();
+    s_uep.busy_after = 1;
+    t3_usb_sess_rx_begin(&s);
+    msg[199] = '\n';
+    assert(t3_usb_sess_write(&s, &io, msg, 200) == 64U && s.stalled);
+    assert(s_uep.waited_us >= T3_USB_TX_BUDGET_US && s_uep.waited_us <= T3_USB_TX_BUDGET_US + 10000U);
+    uint32_t w = s_uep.waited_us;
+    assert(t3_usb_sess_write(&s, &io, msg, 200) == 0U); /* rest of the same packet's replies */
+    t3_usb_sess_rx_begin(&s);
+    assert(t3_usb_sess_write(&s, &io, msg, 200) == 0U && s_uep.waited_us == w);
+    /* ... and the next reply starts on its own line */
+    s_uep.busy = 0;
+    s_uep.busy_after = -1;
+    s_uep.len = 0U;
+    t3_usb_sess_rx_begin(&s);
+    assert(t3_usb_sess_write(&s, &io, (const uint8_t *)"5.0\n", 4) == 4U);
+    assert(s_uep.len == 5U && memcmp(s_uep.out, "\n5.0\n", 5) == 0 && !s.stalled);
+    s_uep.len = 0U;
+    t3_usb_sess_rx_begin(&s);
+    assert(t3_usb_sess_write(&s, &io, (const uint8_t *)"6.0\n", 4) == 4U && s_uep.len == 4U);
+
+    /* The total wait is bounded over all replies to one packet, not per reply */
+    uep_reset();
+    s_uep.busy_steps = 60U; /* slow host: > 200 ms per packet */
+    t3_usb_sess_rx_begin(&s);
+    for (int i = 0; i < 20; i++) (void)t3_usb_sess_write(&s, &io, (const uint8_t *)"1\n", 2);
+    assert(s_uep.waited_us <= T3_USB_TX_BUDGET_US + 10000U && s_uep.len < 40U);
+
+    /* Close: one event, no replies to a closed port, none left over for the next session */
+    uep_reset();
+    t3_usb_sess_line_state(&s, 2U);
+    assert(t3_usb_sess_write(&s, &io, msg, 10) == 0U);
+    assert(t3_usb_sess_peek_event(&s) == T3_USB_EV_CLOSE);
+    assert(t3_usb_sess_take_event(&s) == T3_USB_EV_CLOSE && t3_usb_sess_take_event(&s) == T3_USB_EV_NONE);
+    t3_usb_sess_line_state(&s, 0U); /* RTS only: not an event */
+    assert(t3_usb_sess_take_event(&s) == T3_USB_EV_NONE);
+    t3_usb_sess_rx_begin(&s);
+    assert(t3_usb_sess_write(&s, &io, msg, 10) == 0U && s_uep.pkts == 0);
+    t3_usb_sess_line_state(&s, 1U);
+    assert(t3_usb_sess_take_event(&s) == T3_USB_EV_OPEN && !s.need_lf && !s.stalled);
+    t3_usb_sess_rx_begin(&s);
+    assert(t3_usb_sess_write(&s, &io, msg, 10) == 10U);
+    uep_reset();
+    s_uep.busy = 1;
+    s_uep.close_in_wait = 1;
+    t3_usb_sess_rx_begin(&s);
+    assert(t3_usb_sess_write(&s, &io, msg, 200) == 0U && s_uep.pkts == 0);
+    assert(t3_usb_sess_take_event(&s) == T3_USB_EV_OPEN);
+
+    /* Bus reset and detach end the session; a host that never sets DTR still gets replies */
+    uep_reset();
+    t3_usb_sess_bus_reset(&s);
+    assert(t3_usb_sess_take_event(&s) == T3_USB_EV_CLOSE);
+    t3_usb_sess_rx_begin(&s);
+    assert(t3_usb_sess_write(&s, &io, msg, 10) == 10U);
+    t3_usb_sess_stop(&s);
+    assert(t3_usb_sess_take_event(&s) == T3_USB_EV_CLOSE);
+    t3_usb_sess_rx_begin(&s);
+    assert(t3_usb_sess_write(&s, &io, msg, 10) == 0U && s_uep.pkts == 1);
+    g_pass += 8;
+}
+
 static void send_and_expect(t3_scpi_chan_t *ch, tx_capture_t *cap,
                             const char *cmd, const char *expected)
 {
@@ -2422,7 +2561,8 @@ int main(int argc, char **argv)
 
     tx_capture_t cap;
     t3_scpi_chan_t ch;
-    t3_scpi_chan_init(&ch, 0, cap_write, &cap);
+    t3_scpi_chan_init(&ch, T3_SCPI_CHAN_BLE, cap_write, &cap);
+    test_usb_sess();
 
     /* 1. IEEE 488.2 mandatory commands */
     send_and_expect(&ch, &cap, "*ESE?\n", "0\n"); /* IEEE 488.2 power-on ESE = 0 (R1-18) */
@@ -3995,9 +4135,9 @@ int main(int argc, char **argv)
         g_pass++;
     }
 
-    /* 24. Shipped scpiCHAN_MAX=1 verify (P2 Nit #1) & P2-01 REC ARM state machine + reason codes */
+    /* 24. Shipped scpiCHAN_MAX=2 verify (P2 Nit #1) & P2-01 REC ARM state machine + reason codes */
     {
-        assert(scpiCHAN_MAX == 1);
+        assert(scpiCHAN_MAX == 2); /* BLE NUS + USB CDC */
         g_pass++;
 
         t3_rec_arm_t arm;
@@ -6564,6 +6704,66 @@ int main(int argc, char **argv)
             send_and_expect(&ch, &cap, "*RST\n", "");
             send_and_expect(&ch, &cap, "SYST:ERR?\n", "0,\"No error\"\n");
             g_pass++;
+
+            /* 47e. USB channel next to BLE: own line assembler, error queue and status registers */
+            static t3_scpi_chan_t uch;
+            tx_capture_t ucap;
+            const char *none = "0,\"No error\"\n";
+            t3_scpi_chan_init(&uch, T3_SCPI_CHAN_USB, cap_write, &ucap);
+            send_and_expect(&ch, &cap, "*ESE 5\n", "");
+            send_and_expect(&uch, &ucap, "*IDN?\n", "ATORCH,T3,000001,0.1.0-scpi\n");
+            send_and_expect(&uch, &ucap, "NOPE:CMD\n", "");
+            send_and_expect(&uch, &ucap, "*ESE 32\n", "");
+            send_and_expect(&ch, &cap, "SYST:ERR:COUN?\n", "0\n");
+            send_and_expect(&ch, &cap, "*ESE?\n", "5\n");
+            send_and_expect(&ch, &cap, "*ESE 0\n", "");
+            send_and_expect(&ch, &cap, "*CLS\n", "");
+            send_and_expect(&uch, &ucap, "SYST:ERR:COUN?\n", "1\n");
+            send_and_expect(&uch, &ucap, "*CLS\n", "");
+            send_and_expect(&uch, &ucap, "SYST:ERR?\n", none);
+            cap_clear(&ucap);
+            t3_scpi_chan_feed(&uch, (const uint8_t *)"*ES", 3);
+            send_and_expect(&ch, &cap, "*OPC?\n", "1\n");
+            send_and_expect(&uch, &ucap, "E?\n", "32\n");
+            send_and_expect(&uch, &ucap, "*ESE 0\n", "");
+
+            /* 47f. OTA staging, audio capture and the BLE benchmark are refused on USB; queries work */
+            static const char *const ble_only[] = {
+                "SYST:OTA:BEG 100,0x1234\n", "SYST:OTA:DATA 0,\"AAAA\"\n", "SYST:OTA:COMM\n",
+                "SYST:OTA:ABOR\n", "AUD:CAP:STAR\n", "DIAG:AUD:BENC 238,5000\n",
+            };
+            mock.aud_armed = 1U;
+            send_and_expect(&uch, &ucap, "SYST:DIAG ON\n", "");
+            for (size_t i = 0; i < sizeof(ble_only) / sizeof(ble_only[0]); i++) {
+                send_and_expect(&uch, &ucap, ble_only[i], "");
+                send_and_expect(&uch, &ucap, "SYST:ERR?\n", "-221,\"Settings conflict\"\n");
+            }
+            send_and_expect(&uch, &ucap, "SYST:LOCK:REAS?\n", "NONE\n");
+            cap_clear(&ucap);
+            t3_scpi_chan_feed(&uch, (const uint8_t *)"AUD:CAP:STAT?\n", 14);
+            assert(ucap.len > 1U);
+            send_and_expect(&uch, &ucap, "SYST:ERR?\n", none);
+
+            /* 47g. Each transport holds its own remote lock; a disconnect drops only its own */
+            send_and_expect(&uch, &ucap, "*RST\n", "");
+            send_and_expect(&uch, &ucap, "SYST:LOCK ON\n", "");
+            assert(mock_lock_set_remote(&mock, 0U, T3_LOCK_SRC_BLE_DISC) == 0);
+            send_and_expect(&ch, &cap, "SYST:LOCK:REAS?\n", "REMOTE\n");
+            send_and_expect(&ch, &cap, "SYST:LOCK ON\n", "");
+            assert(mock_lock_set_remote(&mock, 0U, T3_LOCK_SRC_USB_DISC) == 0);
+            send_and_expect(&uch, &ucap, "SYST:LOCK?\n", "1\n");
+            assert(mock_lock_set_remote(&mock, 0U, T3_LOCK_SRC_BLE_DISC) == 0);
+            send_and_expect(&uch, &ucap, "SYST:LOCK?\n", "0\n");
+            send_and_expect(&ch, &cap, "SYST:LOCK ON\n", "");
+            send_and_expect(&uch, &ucap, "SYST:LOCK ON\n", "");
+            send_and_expect(&uch, &ucap, "SYST:LOCK OFF\n", ""); /* OFF from either side unlocks */
+            send_and_expect(&ch, &cap, "SYST:LOCK?\n", "0\n");
+            send_and_expect(&uch, &ucap, "SYST:LOCK ON\n", "");
+            send_and_expect(&ch, &cap, "*RST\n", "");
+            send_and_expect(&uch, &ucap, "SYST:LOCK?\n", "0\n");
+            send_and_expect(&ch, &cap, "SYST:ERR?\n", none);
+            send_and_expect(&uch, &ucap, "SYST:ERR?\n", none);
+            g_pass += 3;
         }
 
         /* 48 (v0.5.3 P1.1 & P1.3): AGPLv3 s13 source URL & signed-zero (-0.00) suppression */

@@ -788,15 +788,23 @@ static int fn_syst_diag_state_q(scpi_t *x, const scpi_val_t *v, int n)
     return scpi_reply_u8_op(x, SCPI_OP(diag_get_unlocked), 1);
 }
 
+/* OTA staging and audio capture are armed, transferred and cleaned up with the BLE link, so other
+ * channels may only query them. */
+static int scpi_ble_only(const scpi_t *x)
+{
+    return (x->Chan == T3_SCPI_CHAN_BLE) ? 0 : -221;
+}
+
 /* P4 / D12: Explicit remote touch lock & effective lockout query */
 static int fn_syst_lock_state(scpi_t *x, const scpi_val_t *v, int n)
 {
-    (void)x; (void)n;
+    (void)n;
     uint8_t en = 0U;
     int err = parse_on_off(v[0].s, &en);
     if (err != 0) return err;
     if (!SCPI_OP(lock_set_remote)) return -200;
-    return scpi_norm_rc(s_ops->lock_set_remote(s_ops_ctx, en, (uint8_t)T3_LOCK_SRC_SCPI));
+    uint8_t src = (x->Chan == T3_SCPI_CHAN_USB) ? (uint8_t)T3_LOCK_SRC_USB : (uint8_t)T3_LOCK_SRC_SCPI;
+    return scpi_norm_rc(s_ops->lock_set_remote(s_ops_ctx, en, src));
 }
 
 static int fn_syst_lock_state_q(scpi_t *x, const scpi_val_t *v, int n)
@@ -1156,7 +1164,8 @@ static int fn_diag_mic_bl(scpi_t *x, const scpi_val_t *v, int n)
 
 static int fn_diag_aud_bench(scpi_t *x, const scpi_val_t *v, int n)
 {
-    (void)x; (void)n;
+    (void)n;
+    if (scpi_ble_only(x) != 0) return -221;
     if (!scpi_diag_unlocked(DIAG_CMD_AUD_BENCH_SET)) return -221;
     if (!SCPI_OP(diag_aud_bench_start)) return -200;
     if (v[0].i < 20 || v[0].i > 500 || v[1].i < 500 || v[1].i > 30000) return -222;
@@ -1942,7 +1951,8 @@ static int fn_aud_cap_dur_q(scpi_t *x, const scpi_val_t *v, int n)
 
 static int fn_aud_cap_start(scpi_t *x, const scpi_val_t *v, int n)
 {
-    (void)x; (void)v; (void)n;
+    (void)v; (void)n;
+    if (scpi_ble_only(x) != 0) return -221;
     return scpi_call_void(SCPI_OP(aud_cap_start));
 }
 
@@ -2152,6 +2162,7 @@ static const scpi_par_t pSystOtaData[] = {
 static int fn_syst_ota_begin(scpi_t *x, const scpi_val_t *v, int n)
 {
     (void)n;
+    if (scpi_ble_only(x) != 0) return -221;
     if (!SCPI_OP(ota_begin)) return -200;
     if (v[0].i <= 0 || !v[1].s || !v[1].s[0]) return -222;
     char *endp = NULL;
@@ -2168,7 +2179,8 @@ static int fn_syst_ota_begin(scpi_t *x, const scpi_val_t *v, int n)
 
 static int fn_syst_ota_data(scpi_t *x, const scpi_val_t *v, int n)
 {
-    (void)x; (void)n;
+    (void)n;
+    if (scpi_ble_only(x) != 0) return -221;
     if (!SCPI_OP(ota_data)) return -200;
     if (v[0].i < 0 || !v[1].s || !v[1].s[0]) return -222;
     int rc = s_ops->ota_data(s_ops_ctx, (uint32_t)v[0].i, v[1].s, strlen(v[1].s));
@@ -2189,14 +2201,16 @@ static int fn_syst_ota_verify_q(scpi_t *x, const scpi_val_t *v, int n)
 
 static int fn_syst_ota_commit(scpi_t *x, const scpi_val_t *v, int n)
 {
-    (void)x; (void)v; (void)n;
+    (void)v; (void)n;
+    if (scpi_ble_only(x) != 0) return -221;
     if (!SCPI_OP(ota_commit)) return -200;
     return scpi_norm_rc(s_ops->ota_commit(s_ops_ctx));
 }
 
 static int fn_syst_ota_abort(scpi_t *x, const scpi_val_t *v, int n)
 {
-    (void)x; (void)v; (void)n;
+    (void)v; (void)n;
+    if (scpi_ble_only(x) != 0) return -221;
     if (!SCPI_OP(ota_abort)) return -200;
     return scpi_norm_rc(s_ops->ota_abort(s_ops_ctx));
 }

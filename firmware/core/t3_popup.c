@@ -273,6 +273,23 @@ int t3_hid_adv_step(t3_hid_adv_t *h, t3_adv_state_t *adv, const t3_popup_state_t
     return 0;
 }
 
+uint8_t t3_rem_lock_get(const t3_rem_lock_t *l)
+{
+    return (l->ble || l->usb) ? 1U : 0U;
+}
+
+uint8_t t3_rem_lock_set(t3_rem_lock_t *l, uint8_t locked, uint8_t src)
+{
+    uint8_t prev = t3_rem_lock_get(l);
+    if (locked) {
+        if (src == T3_LOCK_SRC_USB) l->usb = 1U; else l->ble = 1U;
+    } else {
+        if (src != T3_LOCK_SRC_USB_DISC) l->ble = 0U;
+        if (src != T3_LOCK_SRC_BLE_DISC) l->usb = 0U;
+    }
+    return (t3_rem_lock_get(l) != prev) ? 1U : 0U;
+}
+
 uint8_t t3_lock_eval(uint8_t remote_locked, uint8_t i2c_stress_active,
                      uint8_t aud_cap_active, uint8_t aud_bench_active)
 {

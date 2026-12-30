@@ -126,6 +126,8 @@ def sync_f1_sources() -> list[str]:
         REPO_ROOT / "firmware" / "proto" / "t3_scpi.h",
         REPO_ROOT / "firmware" / "transport" / "t3_rx_ring.h",
         REPO_ROOT / "firmware" / "transport" / "t3_ble_scpi.h",
+        REPO_ROOT / "firmware" / "transport" / "t3_usb_sess.h",
+        REPO_ROOT / "firmware" / "transport" / "t3_usb_scpi.h",
         REPO_ROOT / "firmware" / "ui" / "t3_ui.h",
         REPO_ROOT / "firmware" / "ui" / "t3_gfx_strip.h",
         REPO_ROOT / "firmware" / "ui" / "t3_ui_style.h",
@@ -193,6 +195,8 @@ def sync_f1_sources() -> list[str]:
         REPO_ROOT / "firmware" / "proto" / "t3_scpi.c",
         REPO_ROOT / "firmware" / "transport" / "t3_rx_ring.c",
         REPO_ROOT / "firmware" / "transport" / "t3_ble_scpi.c",
+        REPO_ROOT / "firmware" / "transport" / "t3_usb_sess.c",
+        REPO_ROOT / "firmware" / "transport" / "t3_usb_scpi.c",
         REPO_ROOT / "firmware" / "ui" / "t3_gfx_strip.c",
         REPO_ROOT / "firmware" / "ui" / "t3_ui_style.c",
         REPO_ROOT / "firmware" / "ui" / "t3_font_smooth.c",
@@ -257,10 +261,10 @@ def main() -> int:
     txt = replace_once(
         txt,
         "include build/fileList.mk",
-        # N4: scpiCHAN_MAX=1 matches single BLE NUS SCPI channel; any second SCPI connection
-        # requires raising scpiCHAN_MAX (+1,676 B .bss per channel), otherwise it would
-        # silently share channel 0's error queue and status registers.
-        "DEFINES += -DscpiLINE_MAX=256 -DscpiREPLY_MAX=256 -DscpiCHAN_MAX=1 "
+        # N4: scpiCHAN_MAX=2 = BLE NUS (0) and USB CDC (1). Any further SCPI connection requires
+        # raising it (+1,676 B .bss per channel), otherwise it would silently share channel 0's
+        # error queue and status registers.
+        "DEFINES += -DscpiLINE_MAX=256 -DscpiREPLY_MAX=256 -DscpiCHAN_MAX=2 "
         "-DLFS_NAME_MAX=63 -DLFS_NO_MALLOC -DLFS_NO_DEBUG -DLFS_NO_WARN -DLFS_NO_ERROR -DLFS_NO_ASSERT "
         "-DhelpMAX_TOPICS=16 -DhelpMAX_OVERRIDE=4 -DhelpBLOCK_TEXT=512 -DhelpBLOCK_RUNS=24 -DHELP_NO_MALLOC "
         "-DGRAPH_VIEW_NO_RING -DGRAPH_CASCADE_CFG_I32=0 -DGRAPH_CASCADE_CFG_AVG=0 "
@@ -285,6 +289,17 @@ def main() -> int:
         "#define TCFG_DUAL_CONN_INQUIRY_SCAN_TIME 120 // 开机可被发现时间 (s)",
         "#define TCFG_DUAL_CONN_INQUIRY_SCAN_TIME 0 // F1: never stop BLE advertising",
         "sdk_config.h (disable ADV timeout)",
+    )
+    # USB serial port (CDC-ACM) for SCPI. EP2 = HID, EP4 = CDC data; the controller has no EP5 (SDK default
+    # for the interrupt endpoint), so use the free EP3.
+    txt = replace_once(
+        txt,
+        "#define TCFG_USB_SLAVE_HID_ENABLE 1 // HID使能\n",
+        "#define TCFG_USB_SLAVE_HID_ENABLE 1 // HID使能\n"
+        "#define TCFG_USB_SLAVE_CDC_ENABLE 1 // SCPI over USB serial\n"
+        "#define CDC_INTR_EP_IN 3\n"
+        "#define CDC_INTR_EP_ENABLE 1\n",
+        "sdk_config.h (enable CDC)",
     )
     write_lf(p, txt)
 
@@ -546,6 +561,90 @@ def main() -> int:
     txt = p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
     for sym in ("lv_res_fopen\n", "lv_res_fget_attrs\n", "lv_res_fclose\n"):
         txt = txt.replace(sym, "")
+    write_lf(p, txt)
+
+    # 10. cdc.c -> report DTR and bus reset to t3_usb_scpi, no "AT modem" protocol code (ModemManager),
+    #     and refuse the optional requests that trust the host's length (they write past their buffers)
+    p, txt = load_base("apps/common/device/usb/device/cdc.c")
+    txt = replace_once(
+        txt,
+        "static void cdc_endpoint_init(struct usb_device_t *usb_device, u32 itf);\n",
+        "extern void t3_usb_scpi_on_line_state(u16 value);\n"
+        "extern void t3_usb_scpi_on_bus_reset(void);\n"
+        "static void cdc_endpoint_init(struct usb_device_t *usb_device, u32 itf);\n",
+        "cdc.c (externs)",
+    )
+    txt = replace_once(txt, "    0x01,                       //bFunctionProtocol\n",
+                       "    0x00,                       //bFunctionProtocol: none\n", "cdc.c (IAD protocol)")
+    txt = replace_once(txt, "    0x01,                       //InterfaceProtocol, AT commands defined by ITU-T V.250 etc\n",
+                       "    0x00,                       //InterfaceProtocol: none\n", "cdc.c (interface protocol)")
+    txt = replace_once(
+        txt,
+        "    0x02,                       //bDescriptorSubType, Abstract Control Management Functional Descriptor\n"
+        "    0x03,                       //bmCapabilities",
+        "    0x02,                       //bDescriptorSubType, Abstract Control Management Functional Descriptor\n"
+        "    0x02,                       //bmCapabilities",
+        "cdc.c (no comm feature)",
+    )
+    start = txt.index("        case USB_CDC_SEND_ENCAPSULATED_COMMAND:\n            usb_set_setup_recv")
+    end = txt.index("        case USB_CDC_REQ_SET_LINE_CODING:\n", start)
+    txt = txt[:start] + txt[end:]
+    txt = replace_once(
+        txt,
+        '            log_info("set control line state - %d", ctrl_req->wValue);\n',
+        '            log_info("set control line state - %d", ctrl_req->wValue);\n'
+        "            t3_usb_scpi_on_line_state(ctrl_req->wValue);\n",
+        "cdc.c (DTR)",
+    )
+    txt = replace_once(txt, '    log_debug("%s", __func__);\n',
+                       '    log_debug("%s", __func__);\n    t3_usb_scpi_on_bus_reset();\n', "cdc.c (reset)")
+    write_lf(p, txt)
+
+    # 11. task_pc.c -> route CDC data to t3_usb_scpi instead of the JieLi config tool
+    p, txt = load_base("apps/common/device/usb/device/task_pc.c")
+    txt = replace_once(
+        txt,
+        "static void usb_cdc_wakeup(struct usb_device_t *usb_device)\n{\n",
+        "extern void t3_usb_scpi_on_rx_irq(void);\n"
+        "extern void t3_usb_scpi_on_start(void);\n"
+        "extern void t3_usb_scpi_on_stop(void);\n"
+        "static void usb_cdc_wakeup(struct usb_device_t *usb_device)\n{\n"
+        "    t3_usb_scpi_on_rx_irq();\n",
+        "task_pc.c (rx wakeup)",
+    )
+    start = txt.index("static int cdc_rx_data(int *msg)\n")
+    end = txt.index("    .handler    = cdc_rx_data,\n};\n", start) + len("    .handler    = cdc_rx_data,\n};\n")
+    txt = txt[:start] + txt[end:]
+    # Two places set the wakeup handler; the first is usb_start()
+    txt = replace_once(
+        txt,
+        "    cdc_set_wakeup_handler(usb_cdc_wakeup);\n",
+        "    cdc_set_wakeup_handler(usb_cdc_wakeup);\n    t3_usb_scpi_on_start();\n",
+        "task_pc.c (start)",
+    )
+    txt = replace_once(
+        txt,
+        '    log_info("usb pause");\n',
+        '    log_info("usb pause");\n#if TCFG_USB_SLAVE_CDC_ENABLE\n    t3_usb_scpi_on_stop();\n#endif\n',
+        "task_pc.c (stop)",
+    )
+    write_lf(p, txt)
+
+    # 12. user_setup.c (already patched by apply_t3_bsp.py) -> accept endpoint requests for the CDC endpoints
+    p = SDK_ROOT / "apps/common/device/usb/device/user_setup.c"
+    txt = p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    txt = replace_once(
+        txt,
+        "    case 4:\n        break;\n    }\n    return en;",
+        "#if TCFG_USB_SLAVE_CDC_ENABLE\n"
+        "    case CDC_INTR_EP_IN:\n"
+        "    case CDC_DATA_EP_IN:\n"
+        "        en = 1;\n"
+        "        break;\n"
+        "#endif\n"
+        "    }\n    return en;",
+        "user_setup.c (CDC endpoints)",
+    )
     write_lf(p, txt)
 
     print(f"[apply_f1_overlay] Applied F1 + BLE NUS SCPI overlay ({len(f1_srcs)} C files).")

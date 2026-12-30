@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **SCPI over USB Serial (`firmware/transport/t3_usb_scpi.{h,c}`, `t3_usb_sess.{h,c}`):** The side `[HID]` USB-C port now also appears as a serial port (CDC-ACM) that takes the same SCPI commands as BLE, at the same time, with its own error queue and status registers. OTA, audio capture and the event log notifications stay on BLE. The USB ID of the running firmware changes from `0483:5b50` to `0483:6050`: update the udev rules and use the scripts of this version for flashing. Use a USB isolator when measuring. Not yet tested on a meter.
+
 ---
 
 ## [0.6.3] — 2026-12-31

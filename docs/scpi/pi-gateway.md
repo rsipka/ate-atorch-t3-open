@@ -150,21 +150,22 @@ An ATORCH T3 connected via its side **`[HID]`** USB-C port presents three distin
 |---|---|---|---|
 | Stock `V2.0.4` APP / `V1.0.1` HID-IAP | `0483:5750` | HID (`usbhid`) | Stock firmware (`mfr='APP'`) or 2-button HID-IAP recovery (`mfr='IAP'`) |
 | Open SCPI Firmware (`v0.5.x` / `v0.6.x`) | `0483:5b50` | HID (`usbhid`) | Running open firmware (`t3_uboot_probe.py` EP0 `0x00FC` hook) |
+| Open SCPI Firmware with USB SCPI | `0483:6050` | HID (`usbhid`) + CDC-ACM (`cdc_acm`, `/dev/ttyACM*`) | Same as above, plus SCPI on the USB serial port |
 | JieLi BR35 UBOOT Bootloader | `4c4a:2942` | Mass Storage (`usb-storage` + `/dev/sg*`) | Flash backup, slot flashing, and stock restore (`jluboottool.py`) |
 
 By default, `vhusbd` listens on `0.0.0.0:7575` and advertises **every** USB device on the host unless excluded in `config.ini` (`IgnoredDevices`). Whenever a remote VirtualHere client issues `USE` — or has **Auto-Use Device** / **Auto-Use Hub** enabled — `vhusbd` detaches the host kernel driver (`usbhid` or `usb-storage`) and claims the interface via **`usbfs`**.
 
 This causes four operational failure modes if left unconfigured:
 1. **Local Pi flashing fails (`EBUSY` / missing `/dev/sg*`):** While `vhusbd` holds `usbfs` for a remote client, local scripts (`t3_uboot_probe.py`, `t3_backup.py`, `t3_flash_slot.py`, `t3_restore_stock.py`) cannot claim the interface (`USBError: Resource busy`), and `usb-storage` cannot bind `/dev/sg*` in `BR35UBOOT1.00`.
-2. **Remote `--vh-port` flashing re-enumeration race & Linux-only limit:** Passing `--vh-port <hub.port>` to `t3_backup.py` / `t3_flash_slot.py` / `t3_restore_stock.py` triggers an APP (`0483:5750` or `0483:5b50`) → `BR35UBOOT1.00` (`4c4a:2942`) USB disconnect and class change, then loops `vhclientx86_64 -t USE,<vh-port>` until `/dev/sg*` appears. This requires a Linux VirtualHere client (macOS and Windows lack Linux `/dev/sg*`) and carries higher mid-write USB drop risk over TCP than local flashing on the Pi.
-3. **Multi-T3 `usb.core.find()` ambiguity:** When two or more T3 meters are attached to the same host (`0483:5b50`), `t3_uboot_probe.py` currently selects the first matching `usb.core.find()` device and has no `--bus` / `--address` / `--usb-path` filter, risking rebooting the wrong meter into UBOOT.
+2. **Remote `--vh-port` flashing re-enumeration race & Linux-only limit:** Passing `--vh-port <hub.port>` to `t3_backup.py` / `t3_flash_slot.py` / `t3_restore_stock.py` triggers an APP (`0483:5750`, `0483:5b50` or `0483:6050`) → `BR35UBOOT1.00` (`4c4a:2942`) USB disconnect and class change, then loops `vhclientx86_64 -t USE,<vh-port>` until `/dev/sg*` appears. This requires a Linux VirtualHere client (macOS and Windows lack Linux `/dev/sg*`) and carries higher mid-write USB drop risk over TCP than local flashing on the Pi.
+3. **Multi-T3 `usb.core.find()` ambiguity:** When two or more T3 meters are attached to the same host (`0483:5b50` / `0483:6050`), `t3_uboot_probe.py` currently selects the first matching `usb.core.find()` device and has no `--bus` / `--address` / `--usb-path` filter, risking rebooting the wrong meter into UBOOT.
 4. **Non-isolated `[HID]` ground-loop & live-rail constraint:** Leaving side `[HID]` plugged into a non-isolated host USB port ties the T3 ground reference to the Pi while measuring a live rail. Use a USB isolator on `[HID]` when permanent USB attachment is required, or keep `[HID]` unplugged and use wireless BLE SCPI OTA (`v0.6.1+`).
 
 ### 8.2 Coexistence & Configuration Options
 
 | Option | Summary | Pros | Cons / Caveats |
 |---|---|---|---|
-| **Option 1 — `IgnoredDevices` in VirtualHere `config.ini` *(Recommended for bench Pi)*** | Exclude all three T3 `VID:PID` pairs (`0483/5750,0483/5b50,4c4a/2942`) on the VH server | T3 always stays on local Pi `usbhid` / `/dev/sg*`; other VH USB devices remain shared; local SSH flashing works cleanly | Remote workstations cannot claim T3 raw USB via VH (use `:5026`+ SCPI & BLE OTA instead) |
+| **Option 1 — `IgnoredDevices` in VirtualHere `config.ini` *(Recommended for bench Pi)*** | Exclude all T3 `VID:PID` pairs (`0483/5750,0483/5b50,0483/6050,4c4a/2942`) on the VH server | T3 always stays on local Pi `usbhid` / `/dev/sg*`; other VH USB devices remain shared; local SSH flashing works cleanly | Remote workstations cannot claim T3 raw USB via VH (use `:5026`+ SCPI & BLE OTA instead) |
 | **Option 2 — Client `Auto-Use` Off / Per-Port Ignore** | Keep T3 visible in VH, disable `Auto-Use` on all clients | Allows ad-hoc manual `USE` from a Linux VH client | Fragile — any client with `Auto-Use Hub/Device` re-claims `usbfs` and blocks local Pi tools |
 | **Option 3 — Remote Linux Client via `--vh-port`** | Keep T3 in VH and flash from a remote Linux host via `vhclientx86_64` | No SSH session to Pi needed for flashing | Linux-only; higher latency/drop risk across APP → UBOOT re-enumeration |
 | **Option 4 — Wireless BLE SCPI OTA (`v0.6.1+`) *(Recommended for routine updates)*** | Flash via `scripts/t3_ota_push.py` over BLE / `:5026`+ without `[HID]` attached | Zero VH claiming, zero ground loop, zero load interruption on live DUTs | Requires `v0.6.0+` already installed; initial stock backup and brick recovery still need `[HID]` USB |
@@ -175,7 +176,7 @@ Append the three ATORCH T3 `VID/PID` entries to `IgnoredDevices` in `config.ini`
 
 ```ini
 # Preserve existing ignored devices and add ATORCH T3 (APP/IAP, open-fw, BR35UBOOT)
-IgnoredDevices=<existing_vid/pid,...>,0483/5750,0483/5b50,4c4a/2942
+IgnoredDevices=<existing_vid/pid,...>,0483/5750,0483/5b50,0483/6050,4c4a/2942
 ```
 
 ```bash

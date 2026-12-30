@@ -16,6 +16,10 @@
 extern "C" {
 #endif
 
+/* Transport channels: each has its own error queue and status registers (scpiCHAN_MAX >= 2). */
+#define T3_SCPI_CHAN_BLE 0U
+#define T3_SCPI_CHAN_USB 1U
+
 typedef int (*t3_scpi_write_fn)(const void *data, int len, void *tx_ctx);
 
 typedef struct {
@@ -36,7 +40,7 @@ typedef struct {
  */
 int t3_scpi_global_init(const t3_scpi_config_t *cfg);
 
-/* Initialize a transport channel (BLE NUS, TCP, unit-test buffer). */
+/* Initialize a transport channel (BLE NUS, USB CDC, TCP, unit-test buffer). */
 void t3_scpi_chan_init(t3_scpi_chan_t *ch, uint8_t chan_id,
                        t3_scpi_write_fn write_fn, void *tx_ctx);
 
