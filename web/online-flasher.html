@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     Copyright (c) 2026 - André M Maree / KSS Technologies (Pty) Ltd.
+     Self-contained page: host it on any https site. Files stay in the browser. See docs/INSTALL.md §6d. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Online meter flasher</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#eef1f2, #14181a); --card: light-dark(#fff, #1d2326); --ink: light-dark(#182024, #e6ebed);
+  --soft: light-dark(#55636a, #9aa8ae); --line: light-dark(#d3dadd, #333c40); --act: light-dark(#00687a, #4cc3d9);
+  --on-act: light-dark(#fff, #06242a); --ok: light-dark(#1c7544, #6fd09a); --bad: light-dark(#b02a1c, #ff9384);
+  --warn: light-dark(#8a5700, #f0bd62);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; }
+h1 { font-size: 26px; line-height: 1.2; margin: 0 0 16px; }
+h2 { font-size: 18px; margin: 0; }
+p { margin: 6px 0; }
+.soft { color: var(--soft); } .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin: 12px 0; }
+.step { display: grid; grid-template-columns: 32px 1fr; gap: 0 12px; }
+.num { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center;
+  font-size: 14px; font-weight: 600; color: var(--soft); }
+.step.finished .num { border-color: var(--ok); color: var(--ok); }
+.step > div { min-width: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+button { font: inherit; min-height: 40px; padding: 6px 16px; border-radius: 8px; border: 1px solid var(--line);
+  background: transparent; color: var(--ink); cursor: pointer; }
+button.main { background: var(--act); border-color: var(--act); color: var(--on-act); font-weight: 600; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
+label.check { display: flex; gap: 10px; margin-top: 12px; cursor: pointer; }
+input[type=radio], input[type=checkbox] { width: 18px; height: 18px; margin: 3px 0 0; flex: none; accent-color: var(--act); }
+progress { width: 100%; height: 10px; accent-color: var(--act); margin-top: 8px; }
+code { font: 14px ui-monospace, monospace; overflow-wrap: anywhere; }
+a { color: var(--act); }
+ol { margin: 6px 0; padding-left: 22px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Flash the open firmware online</h1>
+  <p class="soft">For the ATORCH T3 and XT369P. Your files are not uploaded: everything happens in this browser.</p>
+  <p id="unsupported" class="card bad" hidden>This browser cannot reach the meter. Use Chrome or Edge on a computer.</p>
+
+  <section class="card step" id="s1">
+    <div class="num">1</div>
+    <div>
+      <h2>Choose your meter's backup</h2>
+      <p class="soft">The full 2 MB backup of this meter. The new firmware needs parts of it. This page cannot make one:
+        use <code>t3_web_flasher.py</code> or <code>t3_backup.py</code> once, and keep the file.</p>
+      <p id="backup"></p>
+      <div class="row"><button id="b-backup">Choose backup</button></div>
+    </div>
+  </section>
+
+  <section class="card step" id="s2">
+    <div class="num">2</div>
+    <div>
+      <h2>Choose the new firmware</h2>
+      <p class="soft" id="release">Download the app.bin for your meter from the
+        <a href="https://github.com/ksstech/ate-atorch-t3-open/releases/latest" target="_blank" rel="noopener">latest release</a>,
+        then choose it here.</p>
+      <p id="firmware"></p>
+      <div class="row"><button id="b-firmware">Choose app.bin</button></div>
+    </div>
+  </section>
+
+  <section class="card step" id="s3">
+    <div class="num">3</div>
+    <div>
+      <h2>Start the meter's bootloader</h2>
+      <ol>
+        <li>Unplug everything from the meter.</li>
+        <li>Hold both buttons and plug the side [HID] port into this computer.</li>
+        <li>Release the buttons when the update screen appears.</li>
+      </ol>
+      <p id="meter"></p>
+      <div class="row"><button id="b-connect">Connect</button></div>
+    </div>
+  </section>
+
+  <section class="card step" id="s4">
+    <div class="num">4</div>
+    <div>
+      <h2>Flash the meter</h2>
+      <p class="soft">The bootloader cannot read the memory back, so this page can only check that each piece arrived.</p>
+      <label class="check"><input type="checkbox" id="confirm"><span id="confirm-text"></span></label>
+      <div class="row"><button id="b-flash">Flash</button></div>
+      <div aria-live="polite">
+        <p id="status"></p>
+        <progress id="bar" max="100" hidden></progress>
+      </div>
+    </div>
+  </section>
+  <input type="file" id="file" accept=".bin" hidden>
+</main>
+<script id="core">
+"use strict";
+// Image handling and bootloader protocol. No page access here, so tests/host/test_online_flasher.py can run it.
+const Core = (() => {
+  const SLOT = 0x5000, SLOT_END = 0x138000, HEAD = 0x100, SECTOR = 0x1000, CHUNK = 58;
+  const VM_ADDR = 0x138000, VM_SIZE = 0xBA000, OPEN_VM_SIZE = 0x8000;
+  const OLD_VM = { 0x133000: 0xBF000, 0x136000: 0xBC000 };  // stock V2.0.3: T3, XT369P (address: size)
+  const MAX_RESOURCES = 0xE000;  // T3_OTA_RES_MAX_SIZE
+
+  const latin1 = b => new TextDecoder("latin1").decode(b);
+  const view = b => new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const fail = text => { throw new Error(text); };
+
+  function crcXmodem(b) {
+    let crc = 0;
+    for (const x of b) {
+      crc ^= x << 8;
+      for (let i = 0; i < 8; i++) crc = (crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1) & 0xFFFF;
+    }
+    return crc;
+  }
+
+  function crcModbus(b) {
+    let crc = 0xFFFF;
+    for (const x of b) {
+      crc ^= x;
+      for (let i = 0; i < 8; i++) crc = crc & 1 ? (crc >> 1) ^ 0xA001 : crc >> 1;
+    }
+    return crc;
+  }
+
+  function lfsr(b, key) {
+    const out = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) {
+      out[i] = b[i] ^ (key & 0xFF);
+      key = (key & 0x8000 ? (key << 1) ^ 0x1021 : key << 1) & 0xFFFF;
+    }
+    return out;
+  }
+
+  /** Scramble or unscramble an image that starts at flash address 0x5000 (the operation is its own inverse). */
+  function scramble(slot) {
+    const out = new Uint8Array(slot.length);
+    for (let rel = 0; rel < slot.length; rel += 32) out.set(lfsr(slot.subarray(rel, rel + 32), (0x8D07 ^ (rel >> 2)) & 0xFFFF), rel);
+    return out;
+  }
+
+  function entry(plain, idx) {
+    const b = plain.subarray(idx * 32, idx * 32 + 32), v = view(b);
+    return { ok: crcXmodem(b.subarray(2)) === v.getUint16(0, true), dcrc: v.getUint16(2, true), addr: v.getUint32(4, true),
+      len: v.getUint32(8, true), name: latin1(b.subarray(16)).split("\0")[0] };
+  }
+
+  function setEntry(plain, idx, { dcrc, addr, len }) {
+    const b = plain.subarray(idx * 32, idx * 32 + 32), v = view(b);
+    if (dcrc !== undefined) v.setUint16(2, dcrc, true);
+    if (addr !== undefined) v.setUint32(4, addr, true);
+    if (len !== undefined) v.setUint32(8, len, true);
+    v.setUint16(0, crcXmodem(b.subarray(2)), true);
+  }
+
+  /** Check the header and checksums of an unscrambled slot and return the app.bin length. */
+  function checkSlot(plain) {
+    const [head, app, vm, prct] = [0, 1, 2, 3].map(i => entry(plain, i));
+    const names = ["app_area_head", "app.bin", "VM", "PRCT"];
+    if (![head, app, vm, prct].every((e, i) => e.ok && e.name === names[i])) fail("the firmware header is damaged or unknown");
+    if (app.addr !== HEAD || !app.len || app.len % 32 || head.len !== HEAD + app.len || head.len > plain.length) fail("the firmware size is not plausible");
+    if (crcXmodem(plain.subarray(HEAD, head.len)) !== app.dcrc || crcXmodem(plain.subarray(32, head.len)) !== head.dcrc) fail("a firmware checksum is wrong");
+    return app.len;
+  }
+
+  function model(app) {
+    const text = latin1(app);
+    const t3 = text.includes("ATORCH,T3,") || text.includes("\0T3_BLE\0");
+    const xt = text.includes("ATORCH,XT369P,") || text.includes("\0XT369P_BLE\0");
+    return t3 === xt ? null : t3 ? "T3" : "XT369P";
+  }
+
+  const openVersion = text => (text.match(/\d+\.\d+\.\d+[a-z0-9.-]{0,16}-scpi/) || [""])[0];
+
+  /** Read a full 2 MB backup and return what is needed from it. */
+  function readBackup(raw) {
+    if (raw.length !== 0x200000) fail("A full backup is exactly 2 MB (2,097,152 bytes).");
+    if (latin1(raw.subarray(0x10, 0x16)) !== "AC707N") fail("This is not a backup of a T3 or XT369P.");
+    const slotEntry = entry(lfsr(raw.subarray(0x60, 0x80), 0xFFFF), 0);
+    if (!slotEntry.ok || slotEntry.name !== "app_dir_head" || slotEntry.addr !== SLOT) fail("This backup has an unknown flash layout.");
+    const slot = raw.subarray(SLOT, SLOT_END), plain = scramble(slot);
+    let appLen;
+    try { appLen = checkSlot(plain); } catch (e) { fail(`This backup cannot be used: ${e.message}.`); }
+    const vm = entry(plain, 2), prct = entry(plain, 3), kind = model(plain);
+    if (!kind) fail("Cannot tell whether this backup is from a T3 or an XT369P.");
+    const text = latin1(plain);
+    if (text.includes(`ATORCH,${kind},`)) fail("This backup was made with the open firmware. Choose the one made with stock firmware.");
+    if (vm.addr !== VM_ADDR && (OLD_VM[vm.addr] !== vm.len || prct.addr !== 0 || prct.len !== vm.addr)) fail("This backup has an unknown flash layout.");
+
+    // The vendor's resources follow app.bin.
+    let start = HEAD + appLen, end;
+    if (vm.addr === VM_ADDR) {
+      for (end = plain.length; end > start && plain[end - 1] === 0xFF;) end--;
+      end = start + Math.ceil((end - start) / 32) * 32;
+    } else {
+      // Older layout: they end at the first unwritten 32 bytes, and only a 32-byte marker before VM may follow.
+      const blank = (a, b) => slot.subarray(a, b).every(x => x === 0xFF), limit = vm.addr - SLOT;
+      for (end = start; end < limit && !blank(end, end + 32);) end += 32;
+      if (!blank(end, limit - 32)) fail("This backup has unknown data after the vendor's resources.");
+      while (end > start && plain.subarray(end - 32, end).every(x => x === 0xFF)) end -= 32;
+    }
+    if (end === start || end - start > MAX_RESOURCES) fail("The vendor's resources in this backup have an unexpected size.");
+    return { model: kind, version: (text.match(/V\d\.\d\.\d+/) || [""])[0], head: plain.slice(0, HEAD),
+      resources: plain.slice(start, end) };
+  }
+
+  function readFirmware(app) {
+    const kind = model(app), text = latin1(app);
+    if (!kind || !text.includes(`ATORCH,${kind},`)) fail("This is not an app.bin of the open firmware. Packed files and .t3ota files do not work here.");
+    if (app.length % 32) fail("This app.bin is incomplete.");
+    return { model: kind, version: openVersion(text), app };
+  }
+
+  /** Build the image for flash address 0x5000, byte for byte like scripts/pack_slot.sh. */
+  function combine(backup, firmware) {
+    if (backup.model !== firmware.model) fail(`The firmware is for the ${firmware.model}, but the backup is from a ${backup.model}.`);
+    const appEnd = HEAD + firmware.app.length, used = appEnd + backup.resources.length;
+    const size = Math.ceil(used / SECTOR) * SECTOR;
+    if (SLOT + size > SLOT_END) fail("The firmware is too large for the meter.");
+    const plain = new Uint8Array(size).fill(0xFF);
+    plain.set(backup.head);
+    plain.set(firmware.app, HEAD);
+    plain.set(backup.resources, appEnd);
+    setEntry(plain, 1, { dcrc: crcXmodem(firmware.app), len: firmware.app.length });
+    setEntry(plain, 2, { addr: VM_ADDR, len: OPEN_VM_SIZE });
+    setEntry(plain, 3, { addr: 0, len: VM_ADDR });
+    setEntry(plain, 0, { dcrc: crcXmodem(plain.subarray(32, appEnd)), len: appEnd });
+    const slot = scramble(plain);
+    checkSlot(scramble(slot));
+    return slot;
+  }
+
+  /**
+   * Wrap the image for the bootloader. Read from the bootloader's code (uboot.boot of a T3 with stock V2.0.3):
+   * it skips the first 0x5000 bytes, erases whole 4 KiB sectors only, and can drop the last 58 bytes. So
+   * the end gets one blank sector, which must still be below the settings area.
+   */
+  function bootloaderFile(slot) {
+    const size = SLOT + slot.length + SECTOR;
+    if (slot.length % SECTOR || size > SLOT_END) fail("The firmware is too large for the online method. Use the script.");
+    const file = new Uint8Array(size).fill(0xFF);
+    file.set(slot, SLOT);
+    return file;
+  }
+
+  function packet(bytes) {
+    const out = new Uint8Array(64), crc = crcModbus(bytes);
+    // A full data packet is one byte too long, so the end of its checksum is cut off. The bootloader expects that.
+    out.set([0x55, ...bytes, crc & 0xFF, crc >> 8].slice(0, 64));
+    return out;
+  }
+
+  // Byte 4 is the length of the last chunk. The bootloader calculates the area to erase from it.
+  const startPacket = (count, last) => packet(Uint8Array.of(0xAA, 7, count & 0xFF, count >> 8, last));
+  const dataPacket = (idx, chunk) => packet(Uint8Array.of(0xCC, 6 + chunk.length, idx & 0xFF, idx >> 8, ...chunk));
+
+  /** Check an answer and return it without the first byte and checksum. */
+  function answer(report) {
+    const b = report.subarray(1), len = b[1];
+    if (report.length !== 64 || len < 6 || len > 64) fail("The meter sent a damaged answer.");
+    const crc = crcModbus(b.subarray(0, len - 2));
+    if (b[len - 2] !== (crc & 0xFF) || (len < 64 && b[len - 1] !== crc >> 8)) fail("The meter sent a damaged answer.");
+    return b.subarray(0, len - 2);
+  }
+
+  /** Send a file. link.send(report) sends 64 bytes; link.receive(ms) resolves to the next 64-byte report. */
+  async function flash(link, file, progress) {
+    const count = Math.ceil(file.length / CHUNK), last = file.length - (count - 1) * CHUNK;
+    const receive = async ms => {
+      const a = answer(await link.receive(ms));
+      if (a[0] === 0x11) fail("The meter refused the firmware.");
+      return a;
+    };
+    progress("Erasing the old firmware", null);
+    await link.send(startPacket(count, last));
+    const ready = await receive(90000);
+    if (ready[0] !== 0xBB || (ready[2] | ready[3] << 8) !== count || ready[4] !== last) fail("The meter sent an unexpected answer.");
+    for (let i = 0; i < count; i++) {
+      const chunk = file.subarray(i * CHUNK, (i + 1) * CHUNK), final = i === count - 1;
+      await link.send(dataPacket(i, chunk));
+      const a = await receive(10000);
+      // The meter answers with the piece it received, so a transfer error shows up here.
+      if (a[0] !== (final ? 0xEE : 0xDD) || (a[2] | a[3] << 8) !== i || !chunk.every((x, k) => a[4 + k] === x)) fail(`Piece ${i + 1} of ${count} did not arrive correctly.`);
+      if (i % 50 === 0 || final) progress("Writing the new firmware", Math.floor((i + 1) * 100 / count));
+    }
+    progress("Finishing", null);
+    if ((await receive(30000))[0] !== 0xFF) fail("The meter did not confirm the end of the update.");
+  }
+
+  /** Tell the bootloader's model from its USB name. Stock firmware has the same USB ID, but not V1.0.1. */
+  function bootloaderModel(name) {
+    if (!name.includes("V1.0.1")) return null;
+    return /\bD5P_369P\b/.test(name) ? "XT369P" : /\bT3\b/.test(name) ? "T3" : null;
+  }
+
+  return { readBackup, readFirmware, combine, bootloaderFile, flash, bootloaderModel, crcModbus };
+})();
+</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let backup = null, firmware = null, device = null, release = null, busy = false, done = false, picking = "";
+const reports = [];
+let waiting = null;
+
+const link = {
+  send: async data => { if (!device) throw new Error("The meter was disconnected."); await device.sendReport(0, data); },
+  receive: ms => new Promise((resolve, reject) => {
+    if (!device) return reject(new Error("The meter was disconnected."));
+    if (reports.length) return resolve(reports.shift());
+    const timer = setTimeout(() => { waiting = null; reject(new Error("The meter does not answer.")); }, ms);
+    waiting = { resolve: r => { clearTimeout(timer); waiting = null; resolve(r); },
+      reject: e => { clearTimeout(timer); waiting = null; reject(e); } };
+  }),
+};
+
+function onReport(event) {
+  const report = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength).slice();
+  if (waiting) waiting.resolve(report); else reports.push(report);
+}
+
+function say(id, text, kind = "") { $(id).textContent = text; $(id).className = kind; }
+
+function draw() {
+  const meterModel = device && Core.bootloaderModel(device.productName), model = backup?.model;
+  const match = !!(backup && firmware && device && firmware.model === model && meterModel === model);
+  [backup, firmware && backup && firmware.model === model, device, done].forEach((d, i) => $("s" + (i + 1)).classList.toggle("finished", !!d));
+  for (const id of ["b-backup", "b-firmware"]) $(id).disabled = busy;
+  $("b-connect").disabled = busy || !navigator.hid;
+  $("confirm").disabled = busy || !match;
+  if (!match) $("confirm").checked = false;
+  $("confirm-text").textContent = `The name printed on my meter is ${model ?? "the same as in the backup"}, and the backup is from this meter.`;
+  $("b-flash").disabled = busy || !match || !$("confirm").checked;
+  const next = !backup ? "b-backup" : !firmware ? "b-firmware" : !device ? "b-connect" : "b-flash";
+  for (const b of document.querySelectorAll("button")) b.classList.toggle("main", b.id === next);
+  if (!busy && !done && backup && firmware && firmware.model !== model) say("status", `The firmware is for the ${firmware.model}, but the backup is from a ${model}.`, "bad");
+  else if (!busy && !done && backup && device && meterModel !== model) say("status", `The connected meter is a ${meterModel}, but the backup is from a ${model}.`, "bad");
+  else if (!busy && !done && match) say("status", "");
+}
+
+async function sha256(data) {
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+$("file").addEventListener("change", async () => {
+  const file = $("file").files[0], target = picking;
+  if (!file) return;
+  done = false;
+  try {
+    if (file.size > 0x200000) throw new Error("This file is too large.");
+    const data = new Uint8Array(await file.arrayBuffer());
+    if (target === "backup") {
+      backup = null;
+      backup = Core.readBackup(data);
+      say("backup", `${backup.model}, stock firmware ${backup.version}. ${file.name}`, "ok");
+    } else {
+      firmware = null;
+      firmware = Core.readFirmware(data);
+      const digest = "sha256:" + await sha256(data), known = release?.assets.some(a => a.digest === digest);
+      say("firmware", `${firmware.model}, version ${firmware.version || "unknown"}. ${file.name}. ` +
+        (known ? `Checksum matches release ${release.tag_name}.` : "Not checked against the latest release."), known ? "ok" : "warn");
+    }
+  } catch (e) { say(target, e.message, "bad"); }
+  draw();
+});
+
+const pick = kind => { picking = kind; $("file").value = ""; $("file").click(); };
+$("b-backup").addEventListener("click", () => pick("backup"));
+$("b-firmware").addEventListener("click", () => pick("firmware"));
+$("confirm").addEventListener("change", draw);
+
+$("b-connect").addEventListener("click", async () => {
+  done = false;
+  try {
+    const [found] = await navigator.hid.requestDevice({ filters: [{ vendorId: 0x0483, productId: 0x5750 }] });
+    if (!found) return;
+    if (!Core.bootloaderModel(found.productName)) throw new Error(`"${found.productName}" is not in its bootloader. Unplug it, hold both buttons and plug it in again.`);
+    if (!found.opened) await found.open();
+    found.removeEventListener("inputreport", onReport);
+    found.addEventListener("inputreport", onReport);
+    device = found;
+    say("meter", `Connected: ${found.productName}`, "ok");
+  } catch (e) {
+    device = null;
+    say("meter", /open the device/i.test(e.message) ? "The browser may not open the meter. On Linux, add the hidraw rule from docs/INSTALL.md §6d. " +
+      "Also close other programs that use the meter." : e.message, "bad");
+  }
+  draw();
+});
+
+navigator.hid?.addEventListener("disconnect", event => {
+  if (event.device !== device) return;
+  device = null;
+  waiting?.reject(new Error("The meter was disconnected."));
+  say("meter", done ? "" : "The meter was disconnected.", done ? "" : "warn");
+  draw();
+});
+
+$("b-flash").addEventListener("click", async () => {
+  busy = true; done = false; reports.length = 0; draw();
+  let started = false;
+  const show = (text, percent) => {
+    started = true;
+    say("status", `${text}${percent == null ? "…" : ` ${percent}%`} Do not unplug the meter.`);
+    $("bar").hidden = false;
+    if (percent == null) $("bar").removeAttribute("value"); else $("bar").value = percent;
+  };
+  try {
+    const file = Core.bootloaderFile(Core.combine(backup, firmware));
+    await Core.flash(link, file, show);
+    done = true;
+    say("status", "Done. The meter confirmed the update and is restarting. Check that it shows the new version.", "ok");
+  } catch (e) {
+    say("status", e.message + (started ? " The old firmware may already be erased. Start the bootloader with both buttons again (step 3), " +
+      "connect and repeat the flash." : ""), "bad");
+    if (started) { device?.close().catch(() => {}); device = null; say("meter", ""); }
+  }
+  busy = false; $("bar").hidden = true; draw();
+});
+
+addEventListener("beforeunload", event => { if (busy) event.preventDefault(); });
+
+// GitHub does not let other pages download release files, but it does tell them the checksums.
+(async () => {
+  try {
+    const res = await fetch("https://api.github.com/repos/ksstech/ate-atorch-t3-open/releases/latest");
+    if (!res.ok) return;
+    release = await res.json();
+    const links = release.assets.filter(a => a.name.endsWith("-app.bin") && a.browser_download_url.startsWith("https://github.com/ksstech/")).map(a =>
+      Object.assign(document.createElement("a"), { href: a.browser_download_url, textContent: a.name }));
+    if (!links.length) return;
+    $("release").replaceChildren(`Download it from release ${release.tag_name}, then choose it here: `, ...links.flatMap((a, i) => i ? [", ", a] : [a]));
+  } catch { /* offline or rate limited: the normal link stays */ }
+})();
+$("unsupported").hidden = !!navigator.hid;
+draw();
+</script>
+</body>
+</html>

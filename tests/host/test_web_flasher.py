@@ -266,6 +266,8 @@ class WebFlasherTest(unittest.TestCase):
         for app in (OPEN_XT, STOCK, b"hello"):
             self.assertIn("error", self.post("upload-firmware", app))
         self.assertIn("error", self.post("select", b"nope"))
+        self.assertNotIn("error", self.post("upload-backup", bytes(base._build_synthetic_2mb_backup(app_payload=OPEN_T3))))
+        self.assertIn("stock firmware", self.post("upload-firmware", OPEN_T3)["error"])
 
     def test_bootloader_and_missing_meter_are_refused(self) -> None:
         for mode, text in (("bootloader", "without holding the buttons"), ("gone", "No meter found")):

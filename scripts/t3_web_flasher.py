@@ -265,6 +265,14 @@ class Flasher:
             raise FlasherError("Choose or make a backup first.")
         return self.backups[self.backup]
 
+    def stock_backup(self) -> dict:
+        """The chosen backup, if it can be combined. After an open firmware slot, old flash contents follow,
+        so where the vendor's resources end is not known there."""
+        backup = self.current_backup()
+        if not backup["stock"]:
+            raise FlasherError("This backup was made with the open firmware. Choose the one made with stock firmware.")
+        return backup
+
     def upload_backup(self, raw: bytes) -> None:
         try:
             inspect_backup(raw, "This file")
@@ -281,7 +289,7 @@ class Flasher:
 
     def set_firmware(self, app: bytes, meta: dict) -> None:
         info = describe_app(app)
-        backup = self.current_backup()
+        backup = self.stock_backup()
         if info["model"] != backup["model"]:
             raise FlasherError(f"This image is for the {info['model']}, but the backup is from a {backup['model']}.")
         (self.work / "app.bin").write_bytes(app)
@@ -409,14 +417,14 @@ class Flasher:
         return "Backup saved. Two complete reads were identical."
 
     def do_download(self) -> str:
-        model = self.current_backup()["model"]
+        model = self.stock_backup()["model"]
         self.label("Downloading from GitHub")
         app, meta = fetch_release(model)
         self.set_firmware(app, meta)
         return f"{meta['name']} is ready."
 
     def do_combine(self) -> str:
-        backup, firmware = self.current_backup(), self.firmware
+        backup, firmware = self.stock_backup(), self.firmware
         if firmware is None:
             raise FlasherError("Choose the new firmware first.")
         self.label("Combining")

@@ -202,7 +202,7 @@ function drawBackups(busy) {
 function draw() {
   if (!st) return;
   const job = st.job, running = job?.status === "running", busy = running || sending || !online;
-  const b = current(), fw = st.firmware, slot = st.slot, m = st.meters[0];
+  const b = current(), usable = b && b.stock, fw = st.firmware, slot = st.slot, m = st.meters[0];
   const ready = st.meters.length === 1 && m.access && m.mode !== "bootloader";
   drawMeter();
   drawBackups(busy);
@@ -223,7 +223,7 @@ function draw() {
   note.className = b && !b.stock ? "warn" : "soft";
   note.textContent = !b ? (st.backups.length ? "Choose the backup of the connected meter." : "No backups yet.")
     : b.stock ? "Keep it private: it holds the vendor's firmware and this meter's calibration."
-    : "This backup was made with the open firmware. It works for combining, but it cannot bring back stock.";
+    : "This backup was made with the open firmware. For the next steps, choose the one made with stock firmware.";
   $("fw").textContent = fw ? `${fw.model}, version ${fw.version || "unknown"}, ${kb(fw.size)}. ${fw.source}. ${fw.name}`
     : b ? `Gets the ${b.model} image from ksstech on GitHub and checks its checksum.` : "Choose a backup first, so the page knows the model.";
   $("slot").textContent = slot ? `Ready: ${slot.model}, version ${slot.version || "unknown"}, ${kb(slot.size)}.` +
@@ -232,14 +232,14 @@ function draw() {
   if (confirmedFor !== (slot?.sha256 ?? "")) { confirmedFor = slot?.sha256 ?? ""; $("confirm").checked = false; }
   $("confirm-text").textContent = `The name printed on my meter is ${slot?.model ?? b?.model ?? "the same as in the backup"}.`;
 
-  const done = [!!b, !!fw, !!slot, job?.kind === "flash" && job.status === "done"];
+  const done = [!!usable, !!fw, !!slot, job?.kind === "flash" && job.status === "done"];
   done.forEach((d, i) => $("s" + (i + 1)).classList.toggle("finished", d));
   const set = (id, on, main) => { $(id).disabled = !on; $(id).classList.toggle("main", !!main); };
   const next = done.indexOf(false), canWork = !busy && !st.setup.length;
   set("b-backup", canWork && ready, next === 0 && !st.backups.length);
   set("b-pick-backup", !busy); set("b-save-backup", !busy && b);
-  set("b-download", !busy && b, next === 1); set("b-pick-fw", !busy && b);
-  set("b-combine", canWork && b && fw, next === 2); set("b-save-slot", !busy && slot);
+  set("b-download", !busy && usable, next === 1); set("b-pick-fw", !busy && usable);
+  set("b-combine", canWork && usable && fw, next === 2); set("b-save-slot", !busy && slot);
   $("confirm").disabled = busy || !slot;
   set("b-flash", canWork && ready && slot && $("confirm").checked, next === 3);
 

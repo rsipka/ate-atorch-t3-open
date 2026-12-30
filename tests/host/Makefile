@@ -87,6 +87,7 @@ test-py:
 	$(PYTHON) -I test_gateway.py
 	$(PYTHON) -I test_uboot_scripts.py
 	$(PYTHON) -I test_web_flasher.py
+	$(PYTHON) -I test_online_flasher.py
 	$(PYTHON) -I test_ota.py
 	$(PYTHON) -I test_cal_race.py
 

@@ -266,6 +266,27 @@ It opens a page in your browser with four steps: make a backup or choose an exis
 - **Linux only.** Browsers do not let a page use USB mass storage devices, which is what `BR35UBOOT1.00` is, so the script does the USB work and the page controls it. The page is reachable only from this computer and only through the link the script prints.
 - New backups go to `web-flasher/backups/` (git-ignored, keep them private). Backups in `backups/` are offered too, but only read. Add other folders with `--backup-dir <folder>`.
 - To restore stock firmware, use `t3_restore_stock.py` (§10.1). The page shows the command for the chosen backup.
+- Combining needs a backup made with stock firmware. One made with the open firmware is refused.
+
+---
+
+## 6d. Flash From a Web Page Without Scripts (Experimental)
+
+> **Not yet tried on a real meter.** The page was tested against a model of the bootloader written from the disassembled `uboot.boot` of a T3 (stock `V2.0.3`).
+
+`web/online-flasher.html` is one file that can be put on any `https://` site. It combines your backup with an `app.bin` in the browser and flashes it through the two-button bootloader (§10.3). Your files are not uploaded. To try it from this repository, run this and open <http://localhost:8000/online-flasher.html>:
+
+```bash
+python3 -m http.server -d web -b 127.0.0.1 8000
+```
+
+- **You need a full backup made with stock firmware.** The bootloader cannot read the memory, so make the backup once with `t3_web_flasher.py` or `t3_backup.py`.
+- **You need Chrome, Edge or another browser with WebHID** on a computer. Firefox and Safari do not have it. On Linux, also add this line to the udev rules from §2, reload them and plug the meter in again:
+  ```udev
+  KERNEL=="hidraw*", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5750", GROUP="plugdev", MODE="0660"
+  ```
+- **The result is not read back.** The bootloader erases the old firmware first, then repeats each piece it received, and the page compares that. The scripts in §6c and §7 read the written memory back, so prefer them where they work.
+- If the transfer stops, start the bootloader with both buttons again and repeat it. The page does not write to the bootloader's own area. If that does not help, use §10.1.
 
 ---
 
