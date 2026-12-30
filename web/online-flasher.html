@@ -309,25 +309,44 @@ const Core = (() => {
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-let backup = null, firmware = null, device = null, release = null, busy = false, done = false, picking = "";
-const reports = [];
-let waiting = null;
+let backup = null, firmware = null, device = null, release = null, busy = false, flashing = null, done = false, picking = "";
+let approved = null;  // the exact backup, firmware and meter that were confirmed
 
-const link = {
-  send: async data => { if (!device) throw new Error("The meter was disconnected."); await device.sendReport(0, data); },
-  receive: ms => new Promise((resolve, reject) => {
-    if (!device) return reject(new Error("The meter was disconnected."));
-    if (reports.length) return resolve(reports.shift());
-    const timer = setTimeout(() => { waiting = null; reject(new Error("The meter does not answer.")); }, ms);
-    waiting = { resolve: r => { clearTimeout(timer); waiting = null; resolve(r); },
-      reject: e => { clearTimeout(timer); waiting = null; reject(e); } };
-  }),
-};
-
-function onReport(event) {
-  const report = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength).slice();
-  if (waiting) waiting.resolve(report); else reports.push(report);
+/** Connection to one meter for one transfer. Reports from any other meter are ignored. */
+function openLink(meter) {
+  const reports = [];
+  let waiting = null, gone = false;
+  const lost = () => new Error("The meter was disconnected.");
+  const onReport = event => {
+    if (event.device !== meter) return;
+    const report = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength).slice();
+    if (waiting) waiting.resolve(report); else reports.push(report);
+  };
+  meter.addEventListener("inputreport", onReport);
+  return {
+    meter,
+    send: async data => { if (gone) throw lost(); await meter.sendReport(0, data); },
+    receive: ms => new Promise((resolve, reject) => {
+      if (gone) return reject(lost());
+      if (reports.length) return resolve(reports.shift());
+      const settle = finish => value => { clearTimeout(timer); waiting = null; finish(value); };
+      const timer = setTimeout(() => waiting.reject(new Error("The meter does not answer.")), ms);
+      waiting = { resolve: settle(resolve), reject: settle(reject) };
+    }),
+    disconnected: () => { gone = true; waiting?.reject(lost()); },
+    close: () => meter.removeEventListener("inputreport", onReport),
+  };
 }
+
+/** Run one action at a time. Others are ignored until it ends, also ones from dialogs opened earlier. */
+async function exclusive(action) {
+  if (busy) return;
+  busy = true; draw();
+  try { await action(); } finally { busy = false; draw(); }
+}
+
+/** Every new backup, firmware or meter needs a new confirmation. */
+function changed() { approved = null; done = false; say("status", ""); }
 
 function say(id, text, kind = "") { $(id).textContent = text; $(id).className = kind; }
 
@@ -338,30 +357,31 @@ function draw() {
   for (const id of ["b-backup", "b-firmware"]) $(id).disabled = busy;
   $("b-connect").disabled = busy || !navigator.hid;
   $("confirm").disabled = busy || !match;
-  if (!match) $("confirm").checked = false;
-  $("confirm-text").textContent = `The name printed on my meter is ${model ?? "the same as in the backup"}, and the backup is from this meter.`;
-  $("b-flash").disabled = busy || !match || !$("confirm").checked;
+  const valid = match && approved?.backup === backup && approved.firmware === firmware && approved.device === device;
+  $("confirm").checked = valid;
+  $("confirm-text").textContent = `The name printed on my meter is ${model ?? "the same as in the backup"}, and the backup ` +
+    `${backup ? `${backup.file} ` : ""}is from this meter.`;
+  $("b-flash").disabled = busy || !valid;
   const next = !backup ? "b-backup" : !firmware ? "b-firmware" : !device ? "b-connect" : "b-flash";
   for (const b of document.querySelectorAll("button")) b.classList.toggle("main", b.id === next);
   if (!busy && !done && backup && firmware && firmware.model !== model) say("status", `The firmware is for the ${firmware.model}, but the backup is from a ${model}.`, "bad");
   else if (!busy && !done && backup && device && meterModel !== model) say("status", `The connected meter is a ${meterModel}, but the backup is from a ${model}.`, "bad");
-  else if (!busy && !done && match) say("status", "");
 }
 
 async function sha256(data) {
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-$("file").addEventListener("change", async () => {
+$("file").addEventListener("change", () => exclusive(async () => {
   const file = $("file").files[0], target = picking;
   if (!file) return;
-  done = false;
+  changed();
   try {
     if (file.size > 0x200000) throw new Error("This file is too large.");
     const data = new Uint8Array(await file.arrayBuffer());
     if (target === "backup") {
       backup = null;
-      backup = Core.readBackup(data);
+      backup = { ...Core.readBackup(data), file: file.name };
       say("backup", `${backup.model}, stock firmware ${backup.version}. ${file.name}`, "ok");
     } else {
       firmware = null;
@@ -371,43 +391,47 @@ $("file").addEventListener("change", async () => {
         (known ? `Checksum matches release ${release.tag_name}.` : "Not checked against the latest release."), known ? "ok" : "warn");
     }
   } catch (e) { say(target, e.message, "bad"); }
-  draw();
-});
+}));
 
 const pick = kind => { picking = kind; $("file").value = ""; $("file").click(); };
 $("b-backup").addEventListener("click", () => pick("backup"));
 $("b-firmware").addEventListener("click", () => pick("firmware"));
-$("confirm").addEventListener("change", draw);
+$("confirm").addEventListener("change", () => {
+  if (!busy) approved = $("confirm").checked ? { backup, firmware, device } : null;
+  draw();
+});
 
-$("b-connect").addEventListener("click", async () => {
-  done = false;
+$("b-connect").addEventListener("click", () => exclusive(async () => {
   try {
     const [found] = await navigator.hid.requestDevice({ filters: [{ vendorId: 0x0483, productId: 0x5750 }] });
     if (!found) return;
+    changed();
+    if (device && device !== found) device.close().catch(() => {});
+    device = null;
     if (!Core.bootloaderModel(found.productName)) throw new Error(`"${found.productName}" is not in its bootloader. Unplug it, hold both buttons and plug it in again.`);
     if (!found.opened) await found.open();
-    found.removeEventListener("inputreport", onReport);
-    found.addEventListener("inputreport", onReport);
     device = found;
     say("meter", `Connected: ${found.productName}`, "ok");
   } catch (e) {
+    changed();
     device = null;
     say("meter", /open the device/i.test(e.message) ? "The browser may not open the meter. On Linux, add the hidraw rule from docs/INSTALL.md §6d. " +
       "Also close other programs that use the meter." : e.message, "bad");
   }
-  draw();
-});
+}));
 
 navigator.hid?.addEventListener("disconnect", event => {
+  if (flashing?.meter === event.device) flashing.disconnected();
   if (event.device !== device) return;
-  device = null;
-  waiting?.reject(new Error("The meter was disconnected."));
+  device = approved = null;
   say("meter", done ? "" : "The meter was disconnected.", done ? "" : "warn");
   draw();
 });
 
-$("b-flash").addEventListener("click", async () => {
-  busy = true; done = false; reports.length = 0; draw();
+$("b-flash").addEventListener("click", () => exclusive(async () => {
+  const job = approved;
+  approved = null; done = false;
+  if (!job) return;
   let started = false;
   const show = (text, percent) => {
     started = true;
@@ -415,20 +439,22 @@ $("b-flash").addEventListener("click", async () => {
     $("bar").hidden = false;
     if (percent == null) $("bar").removeAttribute("value"); else $("bar").value = percent;
   };
+  const link = flashing = openLink(job.device);
   try {
-    const file = Core.bootloaderFile(Core.combine(backup, firmware));
-    await Core.flash(link, file, show);
+    await Core.flash(link, Core.bootloaderFile(Core.combine(job.backup, job.firmware)), show);
     done = true;
     say("status", "Done. The meter confirmed the update and is restarting. Check that it shows the new version.", "ok");
   } catch (e) {
     say("status", e.message + (started ? " The old firmware may already be erased. Start the bootloader with both buttons again (step 3), " +
       "connect and repeat the flash." : ""), "bad");
-    if (started) { device?.close().catch(() => {}); device = null; say("meter", ""); }
+    if (started) { job.device.close().catch(() => {}); device = null; say("meter", ""); }
   }
-  busy = false; $("bar").hidden = true; draw();
-});
+  link.close();
+  flashing = null;
+  $("bar").hidden = true;
+}));
 
-addEventListener("beforeunload", event => { if (busy) event.preventDefault(); });
+addEventListener("beforeunload", event => { if (flashing) event.preventDefault(); });
 
 // GitHub does not let other pages download release files, but it does tell them the checksums.
 (async () => {

@@ -87,6 +87,10 @@ class OnlineFlasherTest(unittest.TestCase):
             with self.subTest(scenario=scenario):
                 self.check(raw, payload(b"ATORCH,T3,\x000.6.2-scpi\x00", 0x9000, 4), scenario)
 
+    def test_confirmation_and_transfer_are_tied_to_the_selection(self) -> None:
+        res = subprocess.run([NODE, str(HERE / "online_flasher_ui.js"), str(PAGE)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
     def test_wrong_files_are_refused(self) -> None:
         raw, app = backup(self.STOCK["T3"], self.RES), payload(b"ATORCH,T3,", 0x9000, 5)
         damaged = bytearray(raw)
