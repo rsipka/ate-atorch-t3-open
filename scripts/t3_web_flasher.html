@@ -111,7 +111,7 @@ summary { cursor: pointer; }
     <div class="num">4</div>
     <div>
       <h2>Flash the meter</h2>
-      <p class="soft">First checks that the backup is from this meter. After writing, reads everything back and compares
+      <p class="soft">Before every write, checks that the backup is from this meter. After writing, reads everything back and compares
         before the meter restarts.</p>
       <label class="check"><input type="checkbox" id="confirm"><span id="confirm-text"></span></label>
       <div class="row"><button id="b-flash">Flash</button></div>
@@ -273,7 +273,7 @@ $("b-pick-fw").addEventListener("click", () => pick("firmware"));
 $("b-combine").addEventListener("click", () => act("combine"));
 $("b-save-slot").addEventListener("click", () => save("combined", `${st.slot.model.toLowerCase()}-${st.slot.version || "slot"}-combined.bin`));
 $("confirm").addEventListener("change", draw);
-$("b-flash").addEventListener("click", () => act("flash", st.slot.model));
+$("b-flash").addEventListener("click", () => act("flash", JSON.stringify({ model: st.slot.model, sha256: confirmedFor })));
 (async function loop() { if (!sending) await refresh(); setTimeout(loop, 700); })();
 </script>
 </body>

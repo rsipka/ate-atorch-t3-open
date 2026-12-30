@@ -98,11 +98,14 @@ for cmd in sys.argv[3:]:
     elif op == "write":
         print("Erasing: 100%|\\nWriting: 100%|", file=sys.stderr)
         data = bytearray(open(" ".join(args[1:]), "rb").read())
-        if fault == "corrupt":
+        if fault in ("corrupt", "swap"):
             data[-1] ^= 1
         raw = bytearray(flash.read_bytes())
         raw[addr:addr + len(data)] = data
         flash.write_bytes(raw)
+        if fault == "swap":  # another meter in flash mode takes over during the write
+            flash.rename(sim.ROOT / "first.bin")
+            (sim.ROOT / "other.bin").rename(flash)
 '''
 
 PACKER = '''
@@ -192,6 +195,10 @@ class WebFlasherTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail("job did not finish")
 
+    def flash_slot(self, model: str = "T3", digest: str | None = None) -> dict:
+        digest = digest or self.state()["slot"]["sha256"]
+        return self.post("flash", json.dumps({"model": model, "sha256": digest}).encode())
+
     def state(self) -> dict:
         return json.loads(self.request("GET", "/api/state")[1])
 
@@ -213,7 +220,7 @@ class WebFlasherTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/file/backup")[1], before)
         self.assertEqual(self.flash.read_bytes(), before)
 
-        job = self.post("flash", b"T3")
+        job = self.flash_slot()
         self.assertEqual(job["status"], "done", job)
         combined = self.request("GET", "/api/file/combined")[1]
         self.assertEqual(hashlib.sha256(combined).hexdigest(), state["slot"]["sha256"])
@@ -225,33 +232,83 @@ class WebFlasherTest(unittest.TestCase):
 
     def test_flash_needs_the_confirmed_model(self) -> None:
         self.prepare()
-        for body in (b"", b"XT369P"):
-            self.assertEqual(self.post("flash", body)["status"], "failed")
+        for body in (b"", b"[]", b'{"model": "T3"}'):
+            self.assertIn("error", self.post("flash", body))
+        self.assertEqual(self.flash_slot("XT369P")["status"], "failed")
         self.assertNotIn("write", self.commands())
 
     def test_backup_of_another_meter_is_refused(self) -> None:
         self.prepare()
-        self.flash.write_bytes(base._build_synthetic_2mb_backup(mac6_le=b"\x09\x00\x00\x00\x00\x02", app_payload=STOCK))
-        job = self.post("flash", b"T3")
+        other = bytes(base._build_synthetic_2mb_backup(mac6_le=b"\x09\x00\x00\x00\x00\x02", app_payload=STOCK))
+        self.flash.write_bytes(other)
+        for path in self.flasher.new_backups.glob("*.bin"):  # replacing the file must not change whose image it is
+            path.write_bytes(other)
+        job = self.flash_slot()
         self.assertEqual(job["status"], "failed")
         self.assertIn("different meter", job["message"])
         self.assertNotIn("write", self.commands())
         self.assertEqual(self.sim.mode(), "app")
 
+    def test_other_meter_during_a_retry_is_refused(self) -> None:
+        self.prepare()
+        other = bytes(base._build_synthetic_2mb_backup(mac6_le=b"\x09\x00\x00\x00\x00\x02", app_payload=STOCK))
+        (self.root / "other.bin").write_bytes(other)
+        (self.root / "fault").write_text("swap")
+        job = self.flash_slot()
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("Another meter was connected", job["message"])
+        self.assertEqual(self.flash.read_bytes(), other)
+        self.assertEqual(self.commands().count("write"), 1)
+
+    def test_image_changed_after_confirming_is_refused(self) -> None:
+        self.prepare()
+        confirmed = self.state()["slot"]["sha256"]
+        app = OPEN_T3[:-1] + b"\xa6"
+        (self.root / "packed.bin").write_bytes(slot_of(app))
+        self.assertNotIn("error", self.post("upload-firmware", app))  # as from a second tab
+        self.assertEqual(self.post("combine")["status"], "done")
+        self.assertIn("changed after you confirmed", self.flash_slot(digest=confirmed)["message"])
+        self.assertNotIn("write", self.commands())
+        self.assertEqual(self.flash_slot()["status"], "done")
+
+    def test_only_one_action_at_a_time(self) -> None:
+        self.prepare()
+        entered, leave = threading.Event(), threading.Event()
+        select = self.flasher.select_backup
+
+        def slow_select(backup_id: str) -> None:
+            entered.set()
+            leave.wait(10)
+            select(backup_id)
+
+        backup = self.state()["backup"].encode()
+        with mock.patch.object(self.flasher, "select_backup", slow_select):
+            first = threading.Thread(target=self.request, args=("POST", "/api/select", backup))
+            first.start()
+            self.assertTrue(entered.wait(10))
+            for action, body in (("combine", b""), ("upload-firmware", OPEN_T3), ("select", backup)):
+                status, data = self.request("POST", "/api/" + action, body)
+                self.assertEqual(status, 409)
+                self.assertIn("still running", json.loads(data)["error"])
+            leave.set()
+            first.join(10)
+        self.assertEqual(self.request("POST", "/api/nope")[0], 404)
+        self.assertEqual(self.flash_slot()["status"], "done")
+
     def test_usb_name_of_another_model_is_refused(self) -> None:
         self.prepare()
         self.sim.set_mode("app", "ATORCH D5P V2.0.3")
-        self.assertIn("D5P", self.post("flash", b"T3")["message"])
+        self.assertIn("D5P", self.flash_slot()["message"])
         self.assertEqual(self.sim.mode(), "app")
 
     def test_failed_readback_keeps_flash_mode_and_can_be_retried(self) -> None:
         self.prepare()
         (self.root / "fault").write_text("corrupt")
-        job = self.post("flash", b"T3")
+        job = self.flash_slot()
         self.assertEqual((job["status"], self.sim.mode()), ("failed", "uboot"))
         self.assertIn("Keep the meter connected", job["message"])
         (self.root / "fault").write_text("")
-        self.assertEqual(self.post("flash", b"T3")["status"], "done")
+        self.assertEqual(self.flash_slot()["status"], "done")
 
     def test_unplugged_meter_ends_the_job(self) -> None:
         (self.root / "fault").write_text("unplug")

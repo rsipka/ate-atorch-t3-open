@@ -6,8 +6,7 @@ Copyright (c) 2026 - André M Maree / KSS Technologies (Pty) Ltd.
 
 Browsers block USB mass storage devices, and the meter's BR35UBOOT1.00 flash mode is one, so the page
 cannot reach the meter by itself. This server (standard library only, 127.0.0.1 only) does the work by
-running the existing scripts: t3_backup.py, convert_template_v203.py, pack_slot.sh, t3_restore_stock.py
-(meter identity check only) and t3_flash_slot.py.
+running the existing scripts: t3_backup.py, convert_template_v203.py, pack_slot.sh and t3_flash_slot.py.
 
 Usage: .venv/bin/python scripts/t3_web_flasher.py
 """
@@ -51,7 +50,6 @@ from t3_uboot_common import (  # noqa: E402
     T3_PIDS,
     T3_VID,
     TOOL_DIR,
-    build_uboot_base_cmd,
     sha256_file,
 )
 
@@ -216,6 +214,7 @@ class Flasher:
         for d in (self.work, self.new_backups):
             d.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.RLock()
+        self.op = threading.Lock()  # held by the one action or job that may change something
         self.cache: dict[tuple, dict | None] = {}
         self.backups: dict[str, dict] = {}
         self.backup: str | None = None
@@ -298,10 +297,14 @@ class Flasher:
 
     # jobs
 
+    def begin(self) -> None:
+        """Reserve the flasher for one action. Several browser tabs can send actions at the same time."""
+        if not self.op.acquire(blocking=False):
+            raise FlasherError("Something is still running. Wait until it has finished.")
+
     def start(self, kind: str, target) -> None:
+        """Run target in the background. Call begin() first; the job releases the reservation."""
         with self.lock:
-            if self.job and self.job["status"] == "running":
-                raise FlasherError("Something is still running. Wait until it has finished.")
             self.job = {"kind": kind, "status": "running", "label": "Starting", "percent": None,
                         "log": [], "message": "", "touched": False, "wrote": False}
         threading.Thread(target=self._run_job, args=(target,), daemon=True).start()
@@ -315,10 +318,11 @@ class Flasher:
         except Exception as exc:  # never leave the page waiting for a job that has died
             message, status = f"Unexpected error: {exc}", "failed"
         with self.lock:
+            self.op.release()
             job.update(message=message, status=status, percent=None)
 
     def busy(self) -> bool:
-        return bool(self.job and self.job["status"] == "running")
+        return self.op.locked()
 
     def label(self, text: str) -> None:
         self.job.update(label=text, percent=None)
@@ -375,10 +379,6 @@ class Flasher:
                 return
         with self.lock:
             job["log"].append(line)
-
-    def reset_meter(self) -> None:
-        if any(m["mode"] == "uboot" for m in find_meters()):
-            self.run(build_uboot_base_cmd() + ["reset"])
 
     @staticmethod
     def one_meter() -> dict:
@@ -445,16 +445,19 @@ class Flasher:
         if rc != 0:  # pack_slot.sh can leave an unfinished file behind
             slot.unlink(missing_ok=True)
             raise FlasherError("Combining failed. See the log.")
-        with self.lock:
+        with self.lock:  # raw matched the hash its address was read with, so the address belongs to this image
             self.slot = {"model": backup["model"], "sha256": sha256_file(slot), "size": slot.stat().st_size,
-                         "converted": converted, "version": firmware["version"], "backup": backup}
+                         "converted": converted, "version": firmware["version"], "mac": backup["mac"]}
         return "The firmware image is ready to flash."
 
-    def do_flash(self, confirmed_model: str) -> str:
+    def do_flash(self, confirmed_model: str, confirmed_sha256: str) -> str:
         slot = self.slot
         if slot is None:
             raise FlasherError("Combine the backup and firmware first.")
         model, path = slot["model"], self.work / "combined.bin"
+        if confirmed_sha256 != slot["sha256"]:
+            raise FlasherError("The combined image changed after you confirmed it, perhaps in another tab. "
+                               "Check it and confirm again. Nothing was written.")
         if confirmed_model != model:
             raise FlasherError(f"Confirm that the name printed on the meter is {model}.")
         if sha256_file(path) != slot["sha256"]:
@@ -463,18 +466,16 @@ class Flasher:
         if meter["model"] not in (None, model):
             raise FlasherError(f"The connected meter is a {meter['model']}, but the image is for the {model}. "
                                "Nothing was written.")
-        self.label("Checking that the backup is from this meter")
-        rc = self.run([sys.executable, str(SCRIPT_DIR / "t3_restore_stock.py"), "--backup", slot["backup"]["path"],
-                       "--dry-run", "--verify-live-mac", "--no-reset"])
-        if rc != 0:
-            self.reset_meter()
-            if rc == 7:
-                raise FlasherError("The backup is from a different meter. Nothing was written.")
-            raise FlasherError("The meter could not be checked. Nothing was written. See the log.")
         self.label("Checking the meter")
-        rc = self.run([sys.executable, str(SCRIPT_DIR / "t3_flash_slot.py"), "--slot", str(path), "--model", model])
+        rc = self.run([sys.executable, str(SCRIPT_DIR / "t3_flash_slot.py"), "--slot", str(path), "--model", model,
+                       "--expect-mac", slot["mac"], "--expect-sha256", slot["sha256"]])
         if rc == 0:
             return "Done. The written firmware was read back and matches, and the meter is restarting."
+        if rc == 8 and self.job["touched"]:
+            raise FlasherError("Another meter was connected during flashing. Nothing was written to it, but the first "
+                               "meter is not finished. Connect only that one and press Flash again.")
+        if rc == 8:
+            raise FlasherError("The backup is from a different meter. Nothing was written.")
         if not self.job["touched"]:
             raise FlasherError("The flash step stopped before writing. See the log.")
         raise FlasherError("Flashing did not finish. Keep the meter connected and press Flash again. If it no longer "
@@ -554,37 +555,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._allowed():
             return
         f = self.server.flasher
+        reserved = False
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 <= length <= DEFAULT_FLASH_SIZE:
                 raise FlasherError("The file is too large. A full backup is 2 MB and an app.bin is smaller.")
             body = self.rfile.read(length)
             action = self.path.removeprefix("/api/")
-            if f.busy():
-                raise FlasherError("Something is still running. Wait until it has finished.")
-            if action == "backup":
-                f.start("backup", f.do_backup)
+            jobs = {"backup": f.do_backup, "download": f.do_download, "combine": f.do_combine}
+            if action == "flash":
+                confirmed = json.loads(body)
+                model, digest = str(confirmed["model"]), str(confirmed["sha256"])
+                jobs["flash"] = lambda: f.do_flash(model, digest)
+            f.begin()
+            reserved = True
+            if action in jobs:
+                f.start(action, jobs[action])
+                reserved = False  # the job releases it
             elif action == "select":
                 f.select_backup(body.decode("ascii", "replace"))
             elif action == "upload-backup":
                 f.upload_backup(body)
-            elif action == "download":
-                f.start("download", f.do_download)
             elif action == "upload-firmware":
                 name = urllib.parse.unquote(self.headers.get("X-Name", "app.bin"))[:120]
                 f.set_firmware(body, {"name": name, "source": "File from this computer, not checked against a release",
                                       "published": ""})
-            elif action == "combine":
-                f.start("combine", f.do_combine)
-            elif action == "flash":
-                model = body.decode("ascii", "replace")
-                f.start("flash", lambda: f.do_flash(model))
             else:
                 self._json({"error": "Not found"}, 404)
                 return
             self._json({"ok": True})
-        except (FlasherError, OSError, ValueError) as exc:
+        except (FlasherError, OSError, ValueError, KeyError, TypeError) as exc:
             self._json({"error": str(exc)}, 409)
+        finally:
+            if reserved:
+                f.op.release()
 
 
 class Server(http.server.ThreadingHTTPServer):

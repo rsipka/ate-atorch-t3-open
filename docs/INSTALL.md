@@ -261,7 +261,7 @@ This page does §3, §6 and §6a (or §6b) in one place. Set up §2 and step 2 o
 .venv/bin/python scripts/t3_web_flasher.py
 ```
 
-It opens a page in your browser with four steps: make a backup or choose an existing one, download the latest release (checked against `SHA256SUMS`) or choose an `app.bin`, combine them, and flash. A stock `V2.0.3` backup is converted automatically. Before writing, it checks that the backup is from the connected meter, then `t3_flash_slot.py` applies all checks from §7.
+It opens a page in your browser with four steps: make a backup or choose an existing one, download the latest release (checked against `SHA256SUMS`) or choose an `app.bin`, combine them, and flash. A stock `V2.0.3` backup is converted automatically. It flashes with `t3_flash_slot.py`, which applies all checks from §7 and compares the connected meter with the backup (`--expect-mac`) before every write attempt.
 
 - **Linux only.** Browsers do not let a page use USB mass storage devices, which is what `BR35UBOOT1.00` is, so the script does the USB work and the page controls it. The page is reachable only from this computer and only through the link the script prints.
 - New backups go to `web-flasher/backups/` (git-ignored, keep them private). Backups in `backups/` are offered too, but only read. Add other folders with `--backup-dir <folder>`.
@@ -307,6 +307,7 @@ What `t3_flash_slot.py` enforces automatically:
   - `--skip-reboot` — flash directly when the device is already sitting in `BR35UBOOT1.00` (e.g. after a retry or two-button entry).
   - `--retries <n>` — number of write+readback attempts (default `3`).
   - `--device </dev/sgX>` — explicitly select a SCSI generic device if multiple exist.
+  - `--expect-mac <AA:BB:CC:DD:EE:FF>` — refuse any other meter than the one the slot was made for (exit code 8). `t3_restore_stock.py --dry-run --backup <file>` shows the address in a backup.
 - **Physical two-button UBOOT entry:** While this firmware is running, pressing **both physical buttons together** (PB07 right + PA11 left) reboots the T3 into `BR35UBOOT1.00` (the screen freezes until flashed or power-cycled). Power-cycle to return to normal operation.
 
 ---

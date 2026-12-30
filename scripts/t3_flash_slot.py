@@ -8,12 +8,14 @@ SAFETY:
   - Strictly enforces slot size <= 0x133000 (0x5000..0x138000) so VM/BTIF/EXIF/
     key_mac at >= 0x138000 can NEVER be overwritten.
   - Refuses a slot built for another meter model than the firmware found in the device.
+  - --expect-mac refuses a meter with another factory address, before every write attempt.
   - Reads back exact written length from 0x5000 and compares SHA-256 before reset.
 """
 from __future__ import annotations
 
 import argparse
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -23,6 +25,12 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
 from t3_model import MODELS, detect_app_model, detect_slot_model, detect_usb_model, may_be_d5p, unscramble_slot
+from t3_restore_stock import (
+    KEY_MAC_IN_SECTOR_OFFSET,
+    KEY_MAC_SECTOR_ADDR,
+    KEY_MAC_SECTOR_SIZE,
+    validate_key_mac_8b,
+)
 from t3_uboot_common import (
     APP_SLOT_MAX_SIZE,
     APP_SLOT_OFFSET,
@@ -79,6 +87,30 @@ def model_problem(target: str, installed: str | None, d5p_possible: bool,
     return None
 
 
+def mac_address(text: str) -> str:
+    if not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", text):
+        raise argparse.ArgumentTypeError("expected an address such as AA:BB:CC:DD:EE:FF")
+    return text.upper()
+
+
+def read_live_mac(base_cmd: list[str], tmp: pathlib.Path) -> str | None:
+    """Return the factory address of the meter in UBOOT, or None if it could not be read."""
+    path = tmp / "key_mac.bin"
+    path.unlink(missing_ok=True)
+    res = subprocess.run(
+        base_cmd + [f"read 0x{KEY_MAC_SECTOR_ADDR:x} 0x{KEY_MAC_SECTOR_SIZE:x} {path}"], cwd=str(TOOL_DIR)
+    )
+    if res.returncode != 0 or not path.exists() or path.stat().st_size != KEY_MAC_SECTOR_SIZE:
+        return None
+    record = path.read_bytes()[KEY_MAC_IN_SECTOR_OFFSET : KEY_MAC_IN_SECTOR_OFFSET + 8]
+    try:
+        mac6, _ = validate_key_mac_8b(record)
+    except ValueError as exc:
+        print(f"[t3_flash] WARNING: {exc}", file=sys.stderr)
+        return None
+    return ":".join(f"{b:02X}" for b in reversed(mac6))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Flash & readback-verify T3 0x5000 slot")
     parser.add_argument("--slot", type=pathlib.Path, required=True, help="Packed slot .bin")
@@ -89,6 +121,10 @@ def main() -> int:
     parser.add_argument("--model", choices=MODELS, default=None,
                         help="Confirm the model printed on the meter, when the script cannot tell it. "
                              "Does not override a known mismatch")
+    parser.add_argument("--expect-mac", type=mac_address, default=None,
+                        help="Factory address of the meter the slot was made for, as shown by "
+                             "t3_restore_stock.py --dry-run. Checked before every write attempt")
+    parser.add_argument("--expect-sha256", default=None, help="Refuse the slot file unless it has this SHA-256")
     args = parser.parse_args()
 
     slot = args.slot.expanduser().resolve()
@@ -108,6 +144,10 @@ def main() -> int:
         return 1
 
     want_sha = sha256_file(slot)
+    if args.expect_sha256 and args.expect_sha256.lower() != want_sha:
+        print("[t3_flash] ERROR: the slot file is not the expected one (SHA-256 differs). Nothing was written.",
+              file=sys.stderr)
+        return 1
     print(f"[t3_flash] Slot: {slot} ({size} B = 0x{size:x}, SHA-256={want_sha})")
     print(f"[t3_flash] Write range: 0x{APP_SLOT_OFFSET:x}..0x{APP_SLOT_OFFSET + size:x} (< 0x138000 VM boundary)")
 
@@ -157,9 +197,23 @@ def main() -> int:
         for attempt in range(1, max_attempts + 1):
             if verify_path.exists():
                 verify_path.unlink()
-            print(f"[t3_flash] Attempt {attempt}/{max_attempts}: writing slot to 0x5000 and reading back (staying in UBOOT)...")
-            res = subprocess.run(wr_cmd, cwd=str(TOOL_DIR))
-            if res.returncode != 0:
+            # Another meter can be connected by now, so check this on every attempt and not only once.
+            live_mac = read_live_mac(base_cmd, pathlib.Path(td)) if args.expect_mac else None
+            if live_mac is not None and live_mac != args.expect_mac:
+                print(f"[t3_flash] ERROR: this slot is for the meter {args.expect_mac}, but {live_mac} is connected. "
+                      "Nothing was written to it.", file=sys.stderr)
+                reset_uboot_device(base_cmd, tag="t3_flash")
+                return 8
+            if args.expect_mac and live_mac is None:
+                print(f"[t3_flash] WARNING: could not read the meter's address on attempt {attempt}/{max_attempts}. "
+                      "Not writing.", file=sys.stderr)
+                res = None
+            else:
+                print(f"[t3_flash] Attempt {attempt}/{max_attempts}: writing slot to 0x5000 and reading back (staying in UBOOT)...")
+                res = subprocess.run(wr_cmd, cwd=str(TOOL_DIR))
+            if res is None:
+                last_rc = 4
+            elif res.returncode != 0:
                 print(f"[t3_flash] WARNING: write/read failed (rc={res.returncode}) on attempt {attempt}/{max_attempts}", file=sys.stderr)
                 last_rc = 4
             elif not verify_path.exists() or verify_path.stat().st_size != size:
