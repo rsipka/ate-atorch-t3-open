@@ -471,7 +471,7 @@ class Flasher:
                        "--expect-mac", slot["mac"], "--expect-sha256", slot["sha256"]])
         if rc == 0:
             return "Done. The written firmware was read back and matches, and the meter is restarting."
-        if rc == 8 and self.job["touched"]:
+        if rc == 7 and self.job["touched"]:
             raise FlasherError("Another meter was connected during flashing. Nothing was written to it, but the first "
                                "meter is not finished. Connect only that one and press Flash again.")
         if rc == 8:
