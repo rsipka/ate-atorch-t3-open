@@ -9,8 +9,8 @@ SAFETY:
     key_mac at >= 0x138000 can NEVER be overwritten.
   - Refuses a slot built for another meter model than the firmware found in the device.
   - --expect-mac refuses any other meter than the one the slot was made for.
-  - Remembers the factory MAC read together with that firmware and compares it before every
-    retry, so a meter swapped after a USB drop is never written.
+  - Remembers the factory MAC read together with that firmware. Every write first checks it over
+    the same open USB device, so a meter that was swapped in between is never written.
   - Reads back exact written length from 0x5000 and compares SHA-256 before reset.
 """
 from __future__ import annotations
@@ -36,13 +36,14 @@ from t3_uboot_common import (
     T3_PIDS,
     T3_VID,
     TOOL_DIR,
+    OTHER_METER_EXIT_CODE,
     UbootError,
+    build_same_meter_cmd,
     build_uboot_base_cmd,
     ensure_uboot,
     get_usb_backend,
     key_mac_read_cmd,
     load_key_mac,
-    read_key_mac,
     require_single_uboot,
     reset_uboot_device,
     sha256_file,
@@ -170,7 +171,7 @@ def main() -> int:
             live_mac = ":".join(f"{b:02X}" for b in reversed(validate_key_mac_8b(key_mac)[0]))
         except ValueError:
             live_mac = None
-        if args.expect_mac and live_mac != args.expect_mac:  # the retries below compare with this same meter
+        if args.expect_mac and live_mac != args.expect_mac:  # every write below checks for this same meter
             print(f"[t3_flash] ERROR: this slot is for the meter {args.expect_mac}, but the connected one is "
                   f"{live_mac or 'without a valid factory MAC'}. Nothing was written.", file=sys.stderr)
             reset_uboot_device(base_cmd, tag="t3_flash")
@@ -183,38 +184,35 @@ def main() -> int:
             return 7
         print(f"[t3_flash] Meter model: {target}")
         if live_mac is None:
-            print("[t3_flash] WARNING: this meter has no valid factory MAC, so it cannot be recognised again "
-                  "after a USB drop. Not retrying if the write fails.", file=sys.stderr)
-            max_attempts = 1
+            print("[t3_flash] ERROR: this meter has no valid factory MAC, so it cannot be told apart from "
+                  "another one. Nothing was written.", file=sys.stderr)
+            reset_uboot_device(base_cmd, tag="t3_flash")
+            return 7
 
         # R1-10 + R2-02: write + readback BEFORE reset, with UBOOT re-wait & retry on transient USB drop
-        wr_cmd = base_cmd + [
+        wr_cmd = build_same_meter_cmd(base_cmd, key_mac, [
             f"write 0x{APP_SLOT_OFFSET:x} {slot}",
             f"read 0x{APP_SLOT_OFFSET:x} 0x{size:x} {verify_path}",
-        ]
+        ])
         verified = False
         last_rc = 4
         for attempt in range(1, max_attempts + 1):
-            if attempt > 1:  # the meter was re-enumerated, so another one may be connected now
+            if attempt > 1:
                 try:
                     require_single_uboot(args.device)
                 except UbootError as exc:
                     print(f"[t3_flash] ERROR: {exc}", file=sys.stderr)
                     return exc.exit_code
-                now = read_key_mac(base_cmd, pathlib.Path(td))
-                if now is None:
-                    print("[t3_flash] ERROR: could not check that this is still the same meter. Not writing again.",
-                          file=sys.stderr)
-                    return last_rc
-                if now != key_mac:
-                    print("[t3_flash] ERROR: a different meter is connected now. Nothing was written to it.\n"
-                          "  The first meter may be partly written: connect only that one and flash it again. If its "
-                          "firmware is not recognised, add --model.", file=sys.stderr)
-                    return 7
             if verify_path.exists():
                 verify_path.unlink()
             print(f"[t3_flash] Attempt {attempt}/{max_attempts}: writing slot to 0x5000 and reading back (staying in UBOOT)...")
             res = subprocess.run(wr_cmd, cwd=str(TOOL_DIR))
+            if res.returncode == OTHER_METER_EXIT_CODE:
+                print("[t3_flash] ERROR: a different meter is connected now. Nothing was written to it.", file=sys.stderr)
+                if attempt > 1:
+                    print("  The first meter may be partly written: connect only that one and flash it again. If its "
+                          "firmware is not recognised, add --model.", file=sys.stderr)
+                return 7
             if res.returncode != 0:
                 print(f"[t3_flash] WARNING: write/read failed (rc={res.returncode}) on attempt {attempt}/{max_attempts}", file=sys.stderr)
                 last_rc = 4

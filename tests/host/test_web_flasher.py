@@ -72,11 +72,16 @@ def find_jl_devices():
 '''
 
 TOOL = '''
-import sys, time
+import cmd as cmdlib, sys, time, types
 sys.path.insert(0, {root!r})
 import sim
 flash = sim.ROOT / "flash.bin"
 fault = (sim.ROOT / "fault").read_text()
+
+def swap():  # another meter in flash mode takes over
+    flash.rename(sim.ROOT / "first.bin")
+    (sim.ROOT / "other.bin").rename(flash)
+
 while sim.mode() != "uboot":
     time.sleep(0.1)
 for cmd in sys.argv[3:]:
@@ -86,6 +91,10 @@ for cmd in sys.argv[3:]:
     if op == "reset":
         sim.set_mode("app")
         sys.exit(1)
+    if op == "check_mac":  # the real check, added by t3_uboot_same_meter.py
+        dev = types.SimpleNamespace(flash_read=lambda addr, size: flash.read_bytes()[addr:addr + size])
+        cmdlib.Cmd.do_check_mac(types.SimpleNamespace(dev=dev, flash_io_max=512), args[0])
+        continue
     addr = int(args[0], 0)
     if op == "read":
         print("\\rReading:  50%|", end="", file=sys.stderr)
@@ -95,6 +104,8 @@ for cmd in sys.argv[3:]:
             time.sleep(60)
         open(args[2], "wb").write(flash.read_bytes()[addr:addr + length])
         print("\\rReading: 100%|", file=sys.stderr)
+        if fault == "swap before write" and addr == 0x1FF000:
+            swap()
     elif op == "write":
         print("Erasing: 100%|\\nWriting: 100%|", file=sys.stderr)
         data = bytearray(open(" ".join(args[1:]), "rb").read())
@@ -103,9 +114,8 @@ for cmd in sys.argv[3:]:
         raw = bytearray(flash.read_bytes())
         raw[addr:addr + len(data)] = data
         flash.write_bytes(raw)
-        if fault == "swap":  # another meter in flash mode takes over during the write
-            flash.rename(sim.ROOT / "first.bin")
-            (sim.ROOT / "other.bin").rename(flash)
+        if fault == "swap":
+            swap()
 '''
 
 PACKER = '''
@@ -259,6 +269,19 @@ class WebFlasherTest(unittest.TestCase):
         self.assertIn("Another meter was connected", job["message"])
         self.assertEqual(self.flash.read_bytes(), other)
         self.assertEqual(self.commands().count("write"), 1)
+
+    def test_other_meter_before_the_first_write_is_refused(self) -> None:
+        self.prepare()
+        first = self.flash.read_bytes()
+        other = bytes(base._build_synthetic_2mb_backup(mac6_le=b"\x09\x00\x00\x00\x00\x02", app_payload=STOCK))
+        (self.root / "other.bin").write_bytes(other)
+        (self.root / "fault").write_text("swap before write")
+        job = self.flash_slot()
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("before writing", job["message"])
+        self.assertEqual((self.flash.read_bytes(), (self.root / "first.bin").read_bytes()), (other, first))
+        self.assertIn("check_mac", self.commands())
+        self.assertNotIn("write", self.commands())
 
     def test_image_changed_after_confirming_is_refused(self) -> None:
         self.prepare()
