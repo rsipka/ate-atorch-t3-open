@@ -26,7 +26,7 @@ _SCRIPT_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-from t3_model import MODELS, detect_app_model, detect_slot_model, detect_usb_model, may_be_d5p, unscramble_slot
+from t3_model import MODELS, detect_app_model, detect_slot_model, detect_usb_model, installed_app, may_be_d5p
 from t3_restore_stock import validate_key_mac_8b
 from t3_uboot_common import (
     APP_SLOT_MAX_SIZE,
@@ -93,6 +93,14 @@ def mac_address(text: str) -> str:
     if not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", text):
         raise argparse.ArgumentTypeError("expected an address such as AA:BB:CC:DD:EE:FF")
     return text.upper()
+
+
+def refuse(base_cmd: list[str], problem: str) -> int:
+    """Restart the meter without writing, and say so last, where it is not missed."""
+    reset_uboot_device(base_cmd, tag="t3_flash")
+    print(f"[t3_flash] ERROR: {problem}\n"
+          "[t3_flash] NOT FLASHED: nothing was written, the meter keeps its old firmware.", file=sys.stderr)
+    return 7
 
 
 def main() -> int:
@@ -176,18 +184,13 @@ def main() -> int:
                   f"{live_mac or 'without a valid factory MAC'}. Nothing was written.", file=sys.stderr)
             reset_uboot_device(base_cmd, tag="t3_flash")
             return 8
-        installed = unscramble_slot(old_path.read_bytes())
+        installed = installed_app(old_path.read_bytes())
         problem = model_problem(target, detect_app_model(installed), may_be_d5p(installed), usb_model, args.model)
         if problem:
-            print(f"[t3_flash] ERROR: {problem} Nothing was written.", file=sys.stderr)
-            reset_uboot_device(base_cmd, tag="t3_flash")
-            return 7
+            return refuse(base_cmd, problem)
         print(f"[t3_flash] Meter model: {target}")
         if live_mac is None:
-            print("[t3_flash] ERROR: this meter has no valid factory MAC, so it cannot be told apart from "
-                  "another one. Nothing was written.", file=sys.stderr)
-            reset_uboot_device(base_cmd, tag="t3_flash")
-            return 7
+            return refuse(base_cmd, "this meter has no valid factory MAC, so it cannot be told apart from another one.")
 
         # R1-10 + R2-02: write + readback BEFORE reset, with UBOOT re-wait & retry on transient USB drop
         wr_cmd = build_same_meter_cmd(base_cmd, key_mac, [
