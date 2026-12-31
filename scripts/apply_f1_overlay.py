@@ -286,6 +286,15 @@ def main() -> int:
         "#define TCFG_DUAL_CONN_INQUIRY_SCAN_TIME 0 // F1: never stop BLE advertising",
         "sdk_config.h (disable ADV timeout)",
     )
+    # Classic Bluetooth off, BLE stays. All clients use the BLE Nordic UART Service. The profiles are for
+    # headsets and phones (calls, music, media keys, serial port, phone book, messages).
+    # TCFG_BT_SUPPORT_SPP is set to 1 again by the SDK (bt_profile_cfg.h), but nothing can connect to it.
+    for name in (
+        "TCFG_USER_BT_CLASSIC_ENABLE", "TCFG_BT_SUPPORT_HFP", "TCFG_BT_SUPPORT_AVCTP", "TCFG_BT_SUPPORT_A2DP",
+        "TCFG_BT_SUPPORT_HID", "TCFG_BT_SUPPORT_SPP", "TCFG_BT_SUPPORT_PNP", "TCFG_BT_SUPPORT_MAP",
+        "TCFG_BT_SUPPORT_PBAP_LIST",
+    ):
+        txt = replace_once(txt, f"#define {name} 1 ", f"#define {name} 0 ", f"sdk_config.h ({name})")
     # Vendor log off: about 80 KB less in the update package. Nothing on the meter reads it. The block of
     # settings below the switch stays active, because it also holds the crash settings (dump on, reset
     # afterwards, handler in RAM) that DIAGnostic:CRASh? needs.
