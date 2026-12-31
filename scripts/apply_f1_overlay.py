@@ -295,6 +295,10 @@ def main() -> int:
         "TCFG_BT_SUPPORT_PBAP_LIST",
     ):
         txt = replace_once(txt, f"#define {name} 1 ", f"#define {name} 0 ", f"sdk_config.h ({name})")
+    # Codecs for prompt tones, phone calls and Bluetooth music. The microphone page and AUDio:CAPture read
+    # the ADC directly and have their own ADPCM encoder.
+    for name in ("TCFG_DEC_WTG_ENABLE", "TCFG_ENC_MSBC_ENABLE", "TCFG_ENC_CVSD_ENABLE", "TCFG_ENC_SBC_ENABLE"):
+        txt = replace_once(txt, f"#define {name} 1 ", f"#define {name} 0 ", f"sdk_config.h ({name})")
     # Vendor log off: about 80 KB less in the update package. Nothing on the meter reads it. The block of
     # settings below the switch stays active, because it also holds the crash settings (dump on, reset
     # afterwards, handler in RAM) that DIAGnostic:CRASh? needs.

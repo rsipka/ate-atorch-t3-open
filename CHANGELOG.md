@@ -11,6 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Smaller App and Update Package:** The app no longer contains parts of the vendor SDK that the meter does not use, so an update needs less storage and more log data can stay on the meter during it.
   - Vendor debug log on the serial test pin (`PB03`). Crash reports stay in `DIAGnostic:CRASh?`, but `LOG_LEN` is now `0` and `SYSTem:DEBug:LEVel` prints nothing.
   - Classic Bluetooth and its headset and phone profiles. Bluetooth Low Energy, which all clients use, stays.
+  - Codecs for prompt tones, calls and music (`WTG`, `mSBC`, `CVSD`, `SBC`). The microphone, spectrum and audio capture do not use them.
 
 ---
 
