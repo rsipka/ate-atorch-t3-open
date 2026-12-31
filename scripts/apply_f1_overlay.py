@@ -286,6 +286,34 @@ def main() -> int:
         "#define TCFG_DUAL_CONN_INQUIRY_SCAN_TIME 0 // F1: never stop BLE advertising",
         "sdk_config.h (disable ADV timeout)",
     )
+    # Vendor log off: about 80 KB less in the update package. Nothing on the meter reads it. The block of
+    # settings below the switch stays active, because it also holds the crash settings (dump on, reset
+    # afterwards, handler in RAM) that DIAGnostic:CRASh? needs.
+    txt = replace_once(
+        txt,
+        "#define TCFG_DEBUG_UART_ENABLE 1 // 调试串口\n#if TCFG_DEBUG_UART_ENABLE\n",
+        "#define TCFG_DEBUG_UART_ENABLE 0 // F1: vendor log off\n#if 1 // F1: keep the crash settings\n",
+        "sdk_config.h (vendor log off)",
+    )
+    write_lf(p, txt)
+
+    # 3b. Keep the crash handler although the vendor log is off (it has its own output, excpt_putbyte)
+    p, txt = load_base("apps/watch/log_config/lib_system_config.c")
+    txt = replace_once(
+        txt,
+        "const int config_asser         = 0;",
+        "const int config_asser         = TCFG_EXCEPTION_LOG_ENABLE;",
+        "lib_system_config.c (keep crash dump)",
+    )
+    write_lf(p, txt)
+    p = SDK_ROOT / "apps/common/debug/debug_uart_config.c"  # already patched by apply_t3_bsp.py
+    txt = p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    txt = replace_once(
+        txt,
+        "#if CONFIG_DEBUG_ENABLE || CONFIG_DEBUG_LITE_ENABLE",
+        "#if 1 /* F1: excpt_putbyte() is needed without the vendor log too */",
+        "debug_uart_config.c (keep excpt_putbyte)",
+    )
     write_lf(p, txt)
 
     # 4. ui_app_def.h -> keep ST7789V LCD driver enabled without LVGL/JLUI
