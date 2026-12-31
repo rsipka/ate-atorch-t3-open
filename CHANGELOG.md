@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- **Better Compressed Update Package (`scripts/t3_ota_push.py`):** About `5 KB` smaller. Firmware since `0.6.0` can install it, but T3 Open Companion needs a version that accepts the new compression settings.
 - **Smaller App and Update Package:** The app no longer contains parts of the vendor SDK that the meter does not use, so an update needs less storage and more log data can stay on the meter during it.
   - Vendor debug log on the serial test pin (`PB03`). Crash reports stay in `DIAGnostic:CRASh?`, but `LOG_LEN` is now `0` and `SYSTem:DEBug:LEVel` prints nothing.
   - Classic Bluetooth and its headset and phone profiles. Bluetooth Low Energy, which all clients use, stays.
