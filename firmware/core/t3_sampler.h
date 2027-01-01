@@ -50,6 +50,36 @@ typedef enum {
     T3_GRAPH_GRP_MIC = 3  /* ch0=dBrel (0..105), 20 Hz Raw T1 + 60/240 s envelope */
 } t3_graph_grp_t;
 
+/* Group A keeps V and I in steps of T3_MODEL_GRAPH_VI_DIV mV / mA, so the whole range of the meter fits
+ * in 16 bits. Everything outside the history itself stays in mV, mA and mW. */
+static inline void t3_graph_vi_to_steps(int32_t v_uv, int32_t i_ua, int32_t out[2])
+{
+    out[0] = v_uv / (1000 * T3_MODEL_GRAPH_VI_DIV);
+    out[1] = i_ua / (1000 * T3_MODEL_GRAPH_VI_DIV);
+}
+
+/* |V x I| in mW. The product of two values in steps fits 32 bits on every meter. */
+static inline int32_t t3_graph_steps_to_mw(int32_t v_steps, int32_t i_steps)
+{
+    const uint32_t div = 1000U / (T3_MODEL_GRAPH_VI_DIV * T3_MODEL_GRAPH_VI_DIV);
+    uint32_t v = (v_steps > 0) ? (uint32_t)v_steps : 0U;
+    uint32_t a = (i_steps < 0) ? (uint32_t)(-i_steps) : (uint32_t)i_steps;
+    return (int32_t)((v * a + div / 2U) / div);
+}
+
+/* Call once after a complete query of Group A: makes the cache read back in mV and mA. */
+static inline void t3_graph_cache_to_milli(graph_val_cache_t *cache)
+{
+    if (T3_MODEL_GRAPH_VI_DIV == 1) return;
+    for (uint8_t s = 0U; s < cache->u8NumCh; s++) {
+        if (cache->au8ChMap[s] > 1U) continue; /* power is already in mW */
+        cache->asChDesc[s].u16EnvScale = (uint16_t)(cache->asChDesc[s].u16EnvScale * T3_MODEL_GRAPH_VI_DIV);
+        cache->ai32WinMin[s] *= T3_MODEL_GRAPH_VI_DIV;
+        cache->ai32WinAvg[s] *= T3_MODEL_GRAPH_VI_DIV;
+        cache->ai32WinMax[s] *= T3_MODEL_GRAPH_VI_DIV;
+    }
+}
+
 /* Populate caller-owned N=240 value column cache under short s_graph_mutex (zero-copy HOLD safe). */
 void t3_sampler_query_graph(t3_graph_grp_t grp, uint32_t win_ms,
                             const uint8_t *ch_list, uint8_t num_ch,

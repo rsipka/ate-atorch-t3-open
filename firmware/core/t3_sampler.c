@@ -315,10 +315,8 @@ static int32_t t3_derive_power_mw(const int32_t *raw, uint8_t raw_mask,
         *out_valid = false;
         return 0;
     }
-    uint32_t v = (raw[0] > 0) ? (uint32_t)raw[0] : 0U;
-    uint32_t a = (raw[1] < 0) ? (uint32_t)(-raw[1]) : (uint32_t)raw[1];
     *out_valid = true;
-    return (int32_t)((v * a + 500U) / 1000U);
+    return t3_graph_steps_to_mw(raw[0], raw[1]);
 }
 
 static void sampler_graphs_init(void)
@@ -333,7 +331,7 @@ static void sampler_graphs_init(void)
     cfg.pvT1Buf          = s_pwr_t1;
     cfg.asCh[0]          = (graph_ch_desc_t){ graphCH_U16, graphCH_U16, 1U,  false, 0 };
     cfg.asCh[1]          = (graph_ch_desc_t){ graphCH_I16, graphCH_I16, 1U,  false, 0 };
-    cfg.asCh[2]          = (graph_ch_desc_t){ graphCH_U16, graphCH_U16, 10U, false, 0 };
+    cfg.asCh[2]          = (graph_ch_desc_t){ graphCH_U16, graphCH_U16, T3_MODEL_GRAPH_P_DIV, false, 0 };
     cfg.apfDerive[0]     = t3_derive_power_mw;
     cfg.u8NumTiers       = 3U;
     cfg.asTiers[0]       = (graph_tier_cfg_t){ 125U,  T3_GRAPH_COLS, graphENV_MINMAX, s_pwr_e30 };
@@ -1231,7 +1229,8 @@ static __attribute__((noinline)) void sampler_task(void *priv)
                                   &s_snap.charge_uas, &s_snap.energy_uws, &s_snap.active_time_ms);
 
                 /* Phase G4: feed Group A cascade on EVERY valid INA226 sample (10..500 Hz) */
-                int32_t pwr_raw[2] = { v_uv / 1000, i_ua / 1000 };
+                int32_t pwr_raw[2];
+                t3_graph_vi_to_steps(v_uv, i_ua, pwr_raw);
                 os_mutex_pend(&s_graph_mutex, 0);
                 vGraphCascadePush(&s_cas_pwr, pwr_raw);
                 os_mutex_post(&s_graph_mutex);
@@ -1841,6 +1840,7 @@ void t3_sampler_query_graph(t3_graph_grp_t grp, uint32_t win_ms,
         vGraphCascadeQuerySlice(cas, win_ms, ch_list, num_ch, c0, cn, cache);
         os_mutex_post(&s_graph_mutex);
     }
+    if (cas == &s_cas_pwr) t3_graph_cache_to_milli(cache);
 }
 
 static int ops_trace_get_status(void *ctx, uint32_t *out_count, uint32_t *out_cap,
@@ -1869,8 +1869,8 @@ static int ops_trace_read_raw(void *ctx, uint32_t oldest_idx,
     bool ok = bGraphCascadeReadRaw(&s_cas_pwr, oldest_idx, vals, &mask);
     os_mutex_post(&s_graph_mutex);
     if (!ok) return -1;
-    if (out_v_mv) *out_v_mv = vals[0];
-    if (out_i_ma) *out_i_ma = vals[1];
+    if (out_v_mv) *out_v_mv = vals[0] * T3_MODEL_GRAPH_VI_DIV;
+    if (out_i_ma) *out_i_ma = vals[1] * T3_MODEL_GRAPH_VI_DIV;
     return 0;
 }
 
