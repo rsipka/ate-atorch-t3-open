@@ -110,7 +110,8 @@ if ! "${ENGINE}" image inspect t3-ac707n-builder:latest >/dev/null 2>&1; then
             fi
         done
         if (( ${#BUILD_ARGS[@]} )); then
-            BUILD_ARGS+=(-v "$(cd "${MIRROR_DIR}" && pwd):/mirror:ro")
+            # Shared SELinux label: the mirror may serve several checkouts. Without one, enforcing hosts deny access.
+            BUILD_ARGS+=(-v "$(cd "${MIRROR_DIR}" && pwd):/mirror:ro,z")
         fi
     fi
     "${ENGINE}" build --platform linux/amd64 ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} -t t3-ac707n-builder:latest -f "${REPO_ROOT}/docker/Dockerfile.builder" "${REPO_ROOT}/docker"
