@@ -19,6 +19,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **500 Hz Graph History on the XT369P (`firmware/core/t3_sampler.h`, `firmware/core/t3_model.h`):** The history keeps voltage and current in `2 mV` / `2 mA` steps on the XT369P, so graphs and `TRACe:DATA?` cover its whole `85 V` / `54.7 A` range instead of clipping at `65.5 V` and `32.8 A`. The T3 keeps `1 mV` / `1 mA`.
 - **Screen Lock (hold the left button for `2 s`):** Locks or unlocks touch and single button presses on the meter while measuring and the display carry on. A bar fills while the button is held. A short press of the left button now changes the page on release. `SYSTem:LOCK:SCReen ON|OFF` / `?` does the same over SCPI. Both buttons together still enter the bootloader. Off after a restart; `SYSTem:LOCK:REASon?` reports `LOCAL`, and each change logs `SCR_LOCK`.
 - **Firmware Update Screen:** During an update over Bluetooth the meter shows the upload with progress and time left, then offers `VERIFY`, and after a successful check `INSTALL` (hold `1 s`), so an update can be finished on the meter. Also shown when a client runs these steps over SCPI. `CANCEL` (hold `1 s`) deletes the upload.
+- **Build Identifier on `ABOUT`:** Shows the same short commit as `SYSTem:INFo:BUILD?`, so builds of one version can be told apart.
 
 ### Changed
 - **Better Compressed Update Package (`scripts/t3_ota_push.py`):** About `5 KB` smaller. Firmware since `0.6.0` can install it, but T3 Open Companion needs a version that accepts the new compression settings.

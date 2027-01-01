@@ -235,7 +235,7 @@ All changes write through the same validated path as SCPI and emit `CFG_*` audit
 │  MENU   |  HOME  |  NEXT │    │  MENU   |  HOME  |  NEXT │
 └──────────────────────────┘    └──────────────────────────┘
 ```
-- `ABOUT` displays firmware version (`0.5.3-scpi`), license (`AGPL-3.0-OR-LATER`), detected barometer, active rotation mode, uptime, and the canonical source repository URL (`GITHUB.COM/KSSTECH/ATE-ATORCH-T3-OPEN`, also queryable via `SYSTem:INFo:URL?`) alongside `OPEN-ATORCH-T3 INSPIRED`.
+- `ABOUT` displays firmware version (`0.5.3-scpi`), the build identifier (as in `SYSTem:INFo:BUILD?`), license (`AGPL-3.0-OR-LATER`), detected barometer, active rotation mode, uptime, and the canonical source repository URL (`GITHUB.COM/KSSTECH/ATE-ATORCH-T3-OPEN`, also queryable via `SYSTem:INFo:URL?`) alongside `OPEN-ATORCH-T3 INSPIRED`.
 - `SETTINGS` uses a 5-card vertical layout (`y = 22..216`):
   - `ROTATION` (left half of the first row): cycles `AUTO → 0 → 90 → 180 → 270`.
   - `DISPLAY` (right half of the first row): opens `CFG_DISP` (colour theme, `HOME` layout, and units).
