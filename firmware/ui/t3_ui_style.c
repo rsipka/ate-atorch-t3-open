@@ -252,13 +252,20 @@ uint8_t t3_scr_off_min(uint8_t idx)
     return k_min[idx % T3_SCR_OFF_COUNT];
 }
 
-/* Byte 5 = theme; byte 6: bit 0 = reserved (0 on save, ignored on load), bits 1-2 = HOME layout, bit 3 = units,
- * bits 4-6 = display off time */
+uint8_t t3_bright_pct(uint8_t idx)
+{
+    static const uint8_t k_pct[T3_BRIGHT_COUNT] = { 100U, 60U, 30U, 10U };
+    return k_pct[idx % T3_BRIGHT_COUNT];
+}
+
+/* Byte 5: bits 0-3 = theme, bits 4-7 = brightness; byte 6: bit 0 = reserved (0 on save, ignored on load),
+ * bits 1-2 = HOME layout, bit 3 = units, bits 4-6 = display off time. Older firmware reads the record
+ * while brightness and display off time are at their defaults (0). */
 void t3_ui_cfg_encode(const t3_ui_cfg_t *cfg, uint8_t out[T3_UI_CFG_REC_BYTES])
 {
     out[0] = 'T'; out[1] = '3'; out[2] = 'U'; out[3] = 'I';
     out[4] = 2U; /* record version */
-    out[5] = cfg->theme;
+    out[5] = (uint8_t)((cfg->theme & 15U) | (cfg->bright << 4));
     out[6] = (uint8_t)(((cfg->home & 3U) << 1) | (cfg->units ? 8U : 0U) | ((cfg->scr_off & 7U) << 4));
     out[7] = t3_log_crc8(out, 7U);
 }
@@ -269,9 +276,10 @@ int t3_ui_cfg_decode(const uint8_t rec[T3_UI_CFG_REC_BYTES], t3_ui_cfg_t *cfg)
     if (memcmp(rec, "T3UI", 4U) != 0 || rec[4] != 2U || rec[7] != t3_log_crc8(rec, 7U) || rec[6] > 127U) {
         return -1;
     }
-    const t3_ui_cfg_t c = { rec[5], (uint8_t)((rec[6] >> 1) & 3U), (uint8_t)((rec[6] >> 3) & 1U),
-                            (uint8_t)(rec[6] >> 4) };
-    if (c.theme >= T3_THEME_COUNT || c.home >= T3_HOME_COUNT || c.scr_off >= T3_SCR_OFF_COUNT) return -1;
+    const t3_ui_cfg_t c = { (uint8_t)(rec[5] & 15U), (uint8_t)((rec[6] >> 1) & 3U), (uint8_t)((rec[6] >> 3) & 1U),
+                            (uint8_t)(rec[6] >> 4), (uint8_t)(rec[5] >> 4) };
+    if (c.theme >= T3_THEME_COUNT || c.home >= T3_HOME_COUNT || c.scr_off >= T3_SCR_OFF_COUNT ||
+        c.bright >= T3_BRIGHT_COUNT) return -1;
     *cfg = c;
     return 0;
 }

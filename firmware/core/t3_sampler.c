@@ -1679,6 +1679,7 @@ void t3_sampler_fs_boot_init(void)
             (void)t3_ui_set_home_layout(cfg.home, T3_UI_SRC_BOOT);
             (void)t3_ui_set_units(cfg.units, T3_UI_SRC_BOOT);
             (void)t3_ui_set_scr_off(cfg.scr_off, T3_UI_SRC_BOOT);
+            (void)t3_ui_set_bright(cfg.bright, T3_UI_SRC_BOOT);
         }
     }
 }
@@ -1693,7 +1694,8 @@ void t3_sampler_ui_cfg_changed(void)
 static void ui_cfg_save_tick(uint32_t now_ms)
 {
     if (!t3_ui_save_due(&s_ui_save, now_ms)) return;
-    t3_ui_cfg_t cfg = { t3_ui_get_theme(), T3_HOME_DEFAULT, t3_ui_get_units(), t3_ui_get_scr_off() };
+    t3_ui_cfg_t cfg = { t3_ui_get_theme(), T3_HOME_DEFAULT, t3_ui_get_units(), t3_ui_get_scr_off(),
+                        t3_ui_get_bright() };
     (void)t3_ui_get_home_layout(&cfg.home);
     os_mutex_pend(&s_fs_mutex, 0);
     int rc = t3_ui_cfg_save(&s_fs, &cfg);
@@ -1940,7 +1942,7 @@ static void sampler_diag_restore_side_effects(void)
     t3_audio_diag_set_wake_probe(0U);
     if (s_diag_bl_dirty) {
         s_diag_bl_dirty = 0U;
-        t3_bsp_backlight_set(100U);
+        t3_ui_restore_backlight();
     }
     if (s_diag_preg_dirty) {
         s_diag_preg_dirty = 0U;

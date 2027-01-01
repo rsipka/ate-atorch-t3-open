@@ -57,11 +57,16 @@ typedef struct {
     uint8_t home;  /* t3_home_layout_t */
     uint8_t units; /* 0 or 1 */
     uint8_t scr_off; /* index into t3_scr_off_min() */
+    uint8_t bright;  /* index into t3_bright_pct() */
 } t3_ui_cfg_t;
 
-/* Minutes without a key press until the display goes dark, 0 = never */
+/* Minutes without touch or key until the display goes dark, 0 = never */
 #define T3_SCR_OFF_COUNT 6U
 uint8_t t3_scr_off_min(uint8_t idx);
+
+/* Backlight in percent; index 0 = 100, the default */
+#define T3_BRIGHT_COUNT 4U
+uint8_t t3_bright_pct(uint8_t idx);
 
 void t3_ui_cfg_encode(const t3_ui_cfg_t *cfg, uint8_t out[T3_UI_CFG_REC_BYTES]);
 /* Returns 0 and sets *cfg, or -1 for a damaged or unknown record. */

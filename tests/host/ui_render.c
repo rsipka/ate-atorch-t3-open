@@ -303,12 +303,8 @@ int t3_sampler_mic_set_fft_window(uint8_t v, uint8_t s) { (void)v; (void)s; retu
 
 static const t3_sensor_inventory_t s_inv = { 1U, 0x2260U, 1U, 1U, 0U };
 const t3_sensor_inventory_t *t3_bsp_get_inventory(void) { return &s_inv; }
-static u8 s_backlight = 100U, s_ui_starting;
-void t3_bsp_backlight_set(u8 p)
-{
-    if (!s_ui_starting) s_backlight = p;
-    s_ui_starting = 0U; /* run_ui() starts the task again each time, which sets 100 % */
-}
+static u8 s_backlight;
+void t3_bsp_backlight_set(u8 p) { s_backlight = p; }
 void t3_bsp_enter_uboot(void) { s_uboots++; }
 void t3_bsp_motor_buzz_ex(u16 ms, u8 d, u8 f) { (void)ms; (void)d; (void)f; }
 void t3_bsp_get_touch(s16 *x, s16 *y, u8 *p) 
@@ -325,7 +321,6 @@ static void run_ui(int ticks)
 {
     s_ticks = ticks;
     s_dly_count = 0;
-    s_ui_starting = 1U;
     if (setjmp(s_stop) == 0) ui_task(NULL);
 }
 
@@ -388,18 +383,36 @@ static void check_home(const char *dir, uint8_t theme)
         handle_tap(120, 100);
         CHECK(s_home_layout == order[i] && s_page == PAGE_HOME);
     }
-    /* CFG_DISP 3-card layout: theme (26..73), home layout (78..125), units (130..177) */
+    /* CFG_DISP rows: theme (24..59), home layout (61..96), units (98..133), brightness (135..170),
+     * display off time (172..209) */
     set_page(PAGE_CFG_DISP);
-    handle_tap(120, 102);
+    handle_tap(120, 79);
     CHECK(s_home_layout == T3_HOME_MINMAX);
-    handle_tap(120, 102);
+    handle_tap(120, 79);
     CHECK(s_home_layout == T3_HOME_BIG);
-    handle_tap(120, 102);
+    handle_tap(120, 79);
     CHECK(s_home_layout == T3_HOME_HERO);
-    handle_tap(120, 154);
+    handle_tap(120, 116);
     CHECK(s_units == 0U);
-    handle_tap(120, 154);
+    handle_tap(120, 116);
     CHECK(s_units == 1U && s_home_layout == T3_HOME_HERO);
+    for (uint8_t i = 1U; i <= T3_BRIGHT_COUNT; i++) { /* [-] stops at the darkest level */
+        handle_tap(20, 152);
+        run_ui(2);
+        CHECK(s_bright == ((i < T3_BRIGHT_COUNT) ? i : T3_BRIGHT_COUNT - 1U));
+        CHECK(s_backlight == t3_bright_pct(s_bright) && s_backlight > 0U);
+    }
+    for (uint8_t i = 0U; i < T3_BRIGHT_COUNT; i++) handle_tap(215, 152);
+    run_ui(2);
+    CHECK(s_bright == 0U && s_backlight == 100U);
+    for (uint8_t i = 1U; i <= T3_SCR_OFF_COUNT; i++) {
+        handle_tap(215, 190);
+        CHECK(s_scr_off == i % T3_SCR_OFF_COUNT);
+    }
+    handle_tap(20, 190);
+    CHECK(s_scr_off == T3_SCR_OFF_COUNT - 1U);
+    handle_tap(215, 190);
+    CHECK(s_scr_off == 0U && t3_scr_off_min(0U) == 0U);
     set_page(PAGE_HOME);
 }
 
@@ -506,7 +519,7 @@ static void check_keys(const char *dir, uint8_t theme)
     CLICK(FN); CHECK(s_theme == (theme + 1U) % T3_THEME_COUNT && s_nav_edit);
     CLICK(BR); CHECK(s_theme == theme && s_nav_edit);
     HOLD(FN); CHECK(!s_nav_edit && s_page == PAGE_CFG_DISP);
-    CLICK(BR); CLICK(BR); CHECK(s_nav_pos[PAGE_CFG_DISP] == 2U);
+    CLICK(FN); CLICK(FN); CHECK(s_nav_pos[PAGE_CFG_DISP] == 2U);
     HOLD(FN); CHECK(s_units == 0U);
     HOLD(FN); CHECK(s_units == 1U);
     HOLD(BR); CHECK(s_page == PAGE_SETTINGS);
@@ -532,11 +545,23 @@ static void check_keys(const char *dir, uint8_t theme)
     go_home();
     HOLD(BR); CHECK(s_backlight == 100U && s_page == PAGE_HOME && !s_local_lock);
 
-    /* DISPLAY OFF AFTER: set it to 1 minute with the keys; any press or a popup wakes, and does nothing else */
+    /* BRIGHTNESS stops at both ends */
+    set_page(PAGE_CFG_DISP);
+    CLICK(BR); CLICK(BR); CHECK(s_nav_pos[PAGE_CFG_DISP] == 3U);
+    HOLD(FN); CHECK(s_nav_edit);
+    for (int i = 1; i <= 4; i++) { CLICK(BR); CHECK(s_backlight == t3_bright_pct((uint8_t)(i < 4 ? i : 3))); }
+    CLICK(FN); CHECK(s_backlight == 30U);
+    shot(dir, theme, "KEYS_BRIGHT");
+    for (int i = 0; i < 3; i++) CLICK(FN);
+    CHECK(s_backlight == 100U);
+    HOLD(FN); CHECK(!s_nav_edit);
+
+    /* SCREEN OFF AFTER: set it to 1 minute with the keys; any press or a popup wakes, and does nothing else */
     go_home();
     press(0U, 200000); CHECK(s_backlight == 100U); /* NEVER */
+    s_nav_pos[PAGE_CFG_DISP] = 0U;
     set_page(PAGE_CFG_DISP);
-    CLICK(BR); CHECK(s_nav_pos[PAGE_CFG_DISP] == 3U);
+    CLICK(BR); CHECK(s_nav_pos[PAGE_CFG_DISP] == 4U);
     HOLD(FN); CLICK(FN); CLICK(FN); CLICK(BR); HOLD(FN); CHECK(s_scr_off == 1U);
     shot(dir, theme, "KEYS_DISP_OFF");
     go_home();
@@ -544,8 +569,13 @@ static void check_keys(const char *dir, uint8_t theme)
     CLICK(FN); press(0U, 58000); CHECK(s_backlight == 100U && s_page == PAGE_GRAPH_VP);
     press(0U, 3000);   CHECK(s_backlight == 0U);
     press(0U, 100000); CHECK(s_backlight == 0U);
-    press(FN, 2500); CHECK(s_backlight == 100U && s_page == PAGE_GRAPH_VP && !s_zdlg.active);
+    s_bright = 1U;
+    press(FN, 2500); CHECK(s_backlight == 60U && s_page == PAGE_GRAPH_VP && !s_zdlg.active);
+    s_bright = 0U;
     go_home();
+    press(0U, 61000); CHECK(s_backlight == 0U);
+    press(FN | BR, 3200); CHECK(s_uboots == 1 && s_backlight == 100U); /* both keys always work */
+    s_uboots = 0;
     press(0U, 61000); CHECK(s_backlight == 0U);
     press(BR, 2500); CHECK(s_backlight == 100U && !s_local_lock);
     press(0U, 61000); CHECK(s_backlight == 0U);
@@ -803,9 +833,19 @@ static void play_end(void)
     s_locked = 0;
 }
 static int clean(void) { return memcmp(s_clean, s_fb, sizeof(s_fb)) == 0; }
+static uint8_t s_install_lit;
 static void ev_popup(void) { s_popup_text = "OPERATOR|STEP"; }
 static void ev_lock(void)  { s_locked = 1; }
 static void ev_adv(void)   { s_adv_text = "ADVISORY|TEXT"; }
+
+static void ev_lit(void)   { s_install_lit = s_ota_painted_once && s_backlight > 0U; }
+static void ev_install(void)
+{
+    CHECK(s_backlight == 0U);
+    s_ota_committing_ui = 1U;
+    s_event    = ev_lit; /* the first frame: nothing may run after it on the meter */
+    s_event_at = s_now_ms + 1U;
+}
 
 /* Finger positions */
 #define ZTAP  200, 228   /* HOME footer ZERO */
@@ -837,6 +877,45 @@ static void check_input(void)
         CHECK(s_unlocks == 1 && !s_zdlg.active);
         PLAY("both keys", PAGE_HOME, 0U, NULL, { 80U, UP, 0, KL | KR });
         CHECK(s_uboots == 1);
+
+        /* Display off after 1 minute, at 30 % brightness */
+        PLAY("never", PAGE_HOME, 0U, NULL, { 2000000U, UP, 0, 0U });
+        CHECK(s_backlight == 100U);
+        (void)t3_ui_set_bright(2U, 1U);
+        (void)t3_ui_set_scr_off(1U, 1U);
+        PLAY("input keeps it on", PAGE_HOME, 0U, NULL, { 50000U, UP, 0, 0U }, { 80U, 120, 5, 0U }, { 50000U, UP, 0, 0U });
+        CHECK(s_backlight == 30U);
+#define DARK { 61000U, UP, 0, 0U }
+        PLAY("goes dark", PAGE_HOME, 0U, NULL, DARK);
+        CHECK(s_backlight == 0U && s_scr_dark);
+        t3_ui_restore_backlight(); /* *RST after DIAG:MIC:BL */
+        s_backlight = 77U;
+        PLAY("stays dark", PAGE_HOME, 0U, NULL, DARK);
+        CHECK(s_backlight == 0U);
+        PLAY("touch only wakes", PAGE_HOME, 0U, NULL, DARK, { 80U, ZTAP, 0U });
+        CHECK(s_backlight == 30U && !s_zdlg.active && s_page == PAGE_HOME);
+        PLAY("the next touch works", PAGE_HOME, 0U, NULL, DARK, { 80U, ZTAP, 0U }, { 300U, UP, 0, 0U }, { 80U, ZTAP, 0U });
+        CHECK(s_backlight == 30U && s_zdlg.active);
+        PLAY("right key only wakes", PAGE_HOME, 0U, NULL, DARK, { 2500U, UP, 0, KR });
+        CHECK(s_backlight == 30U && !s_zdlg.active && s_zeroed == 0);
+        PLAY("left key only wakes, also with a contact dropout", PAGE_HOME, 0U, NULL, DARK,
+             { 200U, UP, 0, KL }, { 40U, UP, 0, 0U }, { 2500U, UP, 0, KL });
+        CHECK(s_backlight == 30U && s_page == PAGE_HOME && s_blocked == 0);
+        PLAY("the next key works", PAGE_HOME, 0U, NULL, DARK, { 80U, UP, 0, KL }, { 300U, UP, 0, 0U }, { 80U, UP, 0, KL });
+        CHECK(s_page != PAGE_HOME);
+        PLAY("both keys in the dark", PAGE_HOME, 0U, NULL, DARK, { 80U, UP, 0, KL }, { 80U, UP, 0, KL | KR });
+        CHECK(s_uboots > 0);
+        PLAY("locked: waking is not a blocked input", PAGE_HOME, 0U, ev_lock, DARK, { 80U, ZTAP, 0U });
+        CHECK(s_backlight == 30U && s_blocked == 0 && s_locked);
+        PLAY("a message wakes it and keeps it on", PAGE_HOME, 62000U, ev_popup, DARK, { 90000U, UP, 0, 0U });
+        CHECK(s_backlight == 30U && s_popup_text);
+        PLAY("an advisory wakes it", PAGE_HOME, 62000U, ev_adv, DARK, { 3000U, UP, 0, 0U });
+        CHECK(s_backlight == 30U);
+        PLAY("the install screen wakes it", PAGE_HOME, 62000U, ev_install, DARK, { 2000U, UP, 0, 0U });
+        CHECK(s_ota_committing_ui && s_backlight == 30U && s_install_lit);
+        s_ota_committing_ui = 0U;
+        (void)t3_ui_set_bright(0U, 1U);
+        (void)t3_ui_set_scr_off(0U, 1U);
     }
     play_end();
 }
