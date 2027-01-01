@@ -44,6 +44,7 @@ void    t3_audio_cap_stop(void);
 /* P3-02 / P3-03: non-blocking hard abort owned by t3_audio (independent of TX pump). */
 void    t3_audio_cap_hard_abort(void);
 uint8_t t3_audio_cap_get_state(void); /* t3_aud_state_t */
+int     t3_audio_stream_is_active(void); /* 1 while a STREAM capture records or sends */
 int     t3_audio_cap_is_active(void); /* 1 if REC or SENDING (C2 lock) */
 void    t3_audio_cap_get_status(t3_aud_cap_status_t *out);
 

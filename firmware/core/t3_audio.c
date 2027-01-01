@@ -662,6 +662,11 @@ uint16_t t3_audio_cap_get_duration(void) { return s_cap_cfg.duration_ms; }
 uint8_t t3_audio_cap_get_state(void) { return s_cap_state; }
 int     t3_audio_cap_is_active(void) { return (s_cap_state != (uint8_t)T3_AUD_STATE_IDLE) ? 1 : 0; }
 
+int t3_audio_stream_is_active(void)
+{
+    return (t3_audio_cap_is_active() && s_cap_active_mode == (uint8_t)T3_AUD_MODE_STREAM) ? 1 : 0;
+}
+
 int t3_audio_cap_start(void)
 {
     if (!s_inited) return -200;

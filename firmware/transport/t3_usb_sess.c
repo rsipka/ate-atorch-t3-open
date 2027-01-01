@@ -93,7 +93,7 @@ static int send_packet(t3_usb_sess_t *s, const t3_usb_io_t *io, const uint8_t *p
             return 0;
         }
         if (rc < 0 || s->stalled) break;
-        if (s->waited_us >= T3_USB_TX_BUDGET_US) {
+        if (s->waited_us >= io->budget_us()) {
             s->stalled = 1U;
             break;
         }

@@ -1735,6 +1735,7 @@ static struct {
     uint32_t polls;
     int      close_in_wait;
     uint32_t waited_us;
+    uint32_t budget_us;
 } s_uep;
 
 static int uep_try(const uint8_t *p, uint16_t n)
@@ -1762,17 +1763,103 @@ static uint32_t uep_wait(uint32_t step)
     return us;
 }
 
+static uint32_t uep_budget(void) { return s_uep.budget_us; }
+
 static void uep_reset(void)
 {
     t3_usb_sess_t *s = s_uep.s;
     memset(&s_uep, 0, sizeof(s_uep));
     s_uep.s = s;
     s_uep.busy_after = -1;
+    s_uep.budget_us = T3_USB_TX_BUDGET_US;
+}
+
+/* A 24 kHz ADPCM stream over BLE next to a USB host that reads slowly or not at all: the turn order of
+ * scpi_task() on a simulated clock. Returns the audio packets lost in 20 s. */
+static struct {
+    t3_aud_txq_t q;
+    uint32_t     now_us, next_us;
+    uint32_t     usb_busy_us, usb_free_us; /* the USB host takes one packet per usb_busy_us (0 = never) */
+} s_mix;
+
+static void mix_advance(uint32_t us)
+{
+    static const uint8_t pkt[T3_AUD_CAP_PKT_SIZE];
+    s_mix.now_us += us;
+    while ((int32_t)(s_mix.now_us - s_mix.next_us) >= 0) {
+        (void)t3_aud_txq_push_data(&s_mix.q, pkt, (uint16_t)sizeof(pkt));
+        s_mix.next_us += T3_AUD_CAP_ADPCM_BLOCK_SMP * 1000U / 24U;
+    }
+}
+static int mix_try(const uint8_t *p, uint16_t n)
+{
+    (void)p; (void)n;
+    if (!s_mix.usb_busy_us || (int32_t)(s_mix.now_us - s_mix.usb_free_us) < 0) return 1;
+    s_mix.usb_free_us = s_mix.now_us + s_mix.usb_busy_us;
+    return 0;
+}
+static uint32_t mix_wait(uint32_t step)
+{
+    uint32_t us = (step < 40U) ? 50U : 10000U;
+    mix_advance(us);
+    return us;
+}
+static uint32_t mix_run(uint32_t budget_us, uint8_t audio_first, uint32_t usb_busy_us, uint32_t *replies)
+{
+    static const t3_usb_io_t io = { mix_try, mix_wait, uep_budget };
+    static t3_aud_pkt_slot_t slots[T3_AUD_CAP_TX_Q_CAP];
+    static uint8_t reply[240];
+    t3_usb_sess_t s;
+    memset(&s, 0, sizeof(s));
+    t3_usb_sess_start(&s);
+    t3_usb_sess_line_state(&s, 1U);
+    t3_usb_sess_init(&s);
+    memset(&s_mix, 0, sizeof(s_mix));
+    t3_aud_txq_init(&s_mix.q, slots, T3_AUD_CAP_TX_Q_CAP);
+    s_mix.usb_busy_us = usb_busy_us;
+    s_uep.budget_us   = budget_us;
+    *replies = 0U;
+    uint8_t burst = 0U;
+    while (s_mix.now_us < 20000000U) {
+        uint8_t pending = (s_mix.q.head != s_mix.q.tail) ? 1U : 0U;
+        if (!audio_first || !pending) {
+            for (int i = 0; i < 2; i++) { /* PKTS_PER_TURN; the host always has more queries */
+                t3_usb_sess_rx_begin(&s);
+                if (t3_usb_sess_write(&s, &io, reply, (int)sizeof(reply)) == sizeof(reply)) (*replies)++;
+            }
+        }
+        uint8_t out[T3_AUD_CAP_PKT_SIZE], trailer = 0U;
+        if (t3_aud_txq_pop(&s_mix.q, out, (uint16_t)sizeof(out), &trailer) > 0U && ++burst < 4U) {
+            mix_advance(1000U);
+        } else {
+            burst = 0U;
+            mix_advance(10000U);
+        }
+    }
+    return s_mix.q.tx_drops;
+}
+
+static void test_usb_during_stream(void)
+{
+    static const uint32_t busy_us[] = { 0U, 100U, 1000U, 5000U, 12000U, 20000U, 100000U, 400000U, 900000U };
+    uint32_t n = 0U;
+    uep_reset();
+    /* Without the two limits audio is lost, both with a stalled and with a slow reader */
+    assert(mix_run(T3_USB_TX_BUDGET_US, 0U, 0U, &n) > 0U);
+    assert(mix_run(T3_USB_TX_BUDGET_US, 0U, 100000U, &n) > 0U);
+    for (size_t i = 0; i < sizeof(busy_us) / sizeof(busy_us[0]); i++) {
+        uint32_t lost = mix_run(T3_USB_TX_BUDGET_STREAM_US, 1U, busy_us[i], &n);
+        if (lost) fprintf(stderr, "USB packet every %u us: %u audio packets lost\n", (unsigned)busy_us[i], (unsigned)lost);
+        assert(lost == 0U);
+        if (busy_us[i] == 100U || busy_us[i] == 1000U) assert(n > 100U); /* a reading host gets whole replies */
+    }
+    uep_reset();
+    g_pass += 13;
 }
 
 static void test_usb_sess(void)
 {
-    static const t3_usb_io_t io = { uep_try, uep_wait };
+    static const t3_usb_io_t io = { uep_try, uep_wait, uep_budget };
     t3_usb_sess_t s;
     uint8_t msg[256];
     memset(&s, 0, sizeof(s));
@@ -2563,6 +2650,7 @@ int main(int argc, char **argv)
     t3_scpi_chan_t ch;
     t3_scpi_chan_init(&ch, T3_SCPI_CHAN_BLE, cap_write, &cap);
     test_usb_sess();
+    test_usb_during_stream();
 
     /* 1. IEEE 488.2 mandatory commands */
     send_and_expect(&ch, &cap, "*ESE?\n", "0\n"); /* IEEE 488.2 power-on ESE = 0 (R1-18) */

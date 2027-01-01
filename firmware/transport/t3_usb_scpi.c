@@ -15,6 +15,7 @@
 #include "t3_usb_sess.h"
 #include "t3_ble_scpi.h"
 #include "t3_scpi.h"
+#include "t3_audio.h"
 #include "t3_sampler.h"
 #include "t3_evlog.h"
 
@@ -133,7 +134,12 @@ static uint32_t tx_wait(uint32_t step)
     return 10000U;
 }
 
-static const t3_usb_io_t s_io = { tx_try, tx_wait };
+static uint32_t tx_budget_us(void)
+{
+    return t3_audio_stream_is_active() ? T3_USB_TX_BUDGET_STREAM_US : T3_USB_TX_BUDGET_US;
+}
+
+static const t3_usb_io_t s_io = { tx_try, tx_wait, tx_budget_us };
 
 static int usb_write(const void *data, int len, void *ud)
 {

@@ -13,6 +13,9 @@ extern "C" {
 
 #define T3_USB_PKT_MAX        64U     /* full-speed bulk packet; never pass more to the USB library */
 #define T3_USB_TX_BUDGET_US   500000U /* total time one received packet's replies may wait for the host */
+/* The same while audio streams over BLE: its queue holds about 290 ms at 24 kHz. Must stay above the 2 ms
+ * that a reading host may need, or longer replies would be cut off. */
+#define T3_USB_TX_BUDGET_STREAM_US 20000U
 
 typedef enum {
     T3_USB_EV_NONE = 0,
@@ -43,6 +46,8 @@ typedef struct {
     int      (*try_send)(const uint8_t *p, uint16_t n);
     /* Wait a little (step counts up from 0 for each packet); returns the time waited in us. */
     uint32_t (*wait)(uint32_t step);
+    /* T3_USB_TX_BUDGET_*; asked again before every wait, since a recording may start meanwhile. */
+    uint32_t (*budget_us)(void);
 } t3_usb_io_t;
 
 void t3_usb_sess_init(t3_usb_sess_t *s);
