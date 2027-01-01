@@ -253,6 +253,43 @@ After flashing, compare voltage, current and current direction with a trusted me
 
 ---
 
+## 6c. Backup, Combine and Flash in a Web Page
+
+This page does §3, §6 and §6a (or §6b) in one place. Set up §2 and step 2 of §6a (the packer) first, connect the meter, then run:
+
+```bash
+.venv/bin/python scripts/t3_web_flasher.py
+```
+
+It opens a page in your browser with four steps: make a backup or choose an existing one, download the latest release (checked against `SHA256SUMS`) or choose an `app.bin`, combine them, and flash. A stock `V2.0.3` backup is converted automatically. It flashes with `t3_flash_slot.py`, which applies all checks from §7 and refuses any other meter than the one the backup is from (`--expect-mac`), also on a retry.
+
+- **Linux only.** Browsers do not let a page use USB mass storage devices, which is what `BR35UBOOT1.00` is, so the script does the USB work and the page controls it. The page is reachable only from this computer and only through the link the script prints.
+- New backups go to `web-flasher/backups/` (git-ignored, keep them private). Backups in `backups/` are offered too, but only read. Add other folders with `--backup-dir <folder>`.
+- To restore stock firmware, use `t3_restore_stock.py` (§10.1). The page shows the command for the chosen backup.
+- Combining needs a backup made with stock firmware. One made with the open firmware is refused.
+
+---
+
+## 6d. Flash From a Web Page Without Scripts (Experimental)
+
+> **Not yet tried on a real meter.** The page was tested against a model of the bootloader written from the disassembled `uboot.boot` of a T3 (stock `V2.0.3`).
+
+`web/online-flasher.html` is one file that can be put on any `https://` site. It combines your backup with an `app.bin` in the browser and flashes it through the two-button bootloader (§10.3). Your files are not uploaded. To try it from this repository, run this and open <http://localhost:8000/online-flasher.html>:
+
+```bash
+python3 -m http.server -d web -b 127.0.0.1 8000
+```
+
+- **You need a full backup made with stock firmware.** The bootloader cannot read the memory, so make the backup once with `t3_web_flasher.py` or `t3_backup.py`.
+- **You need Chrome, Edge or another browser with WebHID** on a computer. Firefox and Safari do not have it. On Linux, also add this line to the udev rules from §2, reload them and plug the meter in again:
+  ```udev
+  KERNEL=="hidraw*", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5750", GROUP="plugdev", MODE="0660"
+  ```
+- **The result is not read back.** The bootloader erases the old firmware first, then repeats each piece it received, and the page compares that. The scripts in §6c and §7 read the written memory back, so prefer them where they work.
+- If the transfer stops, start the bootloader with both buttons again and repeat it. The page does not write to the bootloader's own area. If that does not help, use §10.1.
+
+---
+
 ## 7. Flash with Safety Limits & Readback Verification
 
 With the T3 side **`[HID]`** port connected to your Linux flash host:
@@ -271,6 +308,7 @@ What `t3_flash_slot.py` enforces automatically:
   - `--skip-reboot` — flash directly when the device is already sitting in `BR35UBOOT1.00` (e.g. after a retry or two-button entry).
   - `--retries <n>` — number of write+readback attempts (default `3`).
   - `--device </dev/sgX>` — explicitly select a SCSI generic device; required if several meters are in UBOOT.
+  - `--expect-mac <AA:BB:CC:DD:EE:FF>` — refuse any other meter than the one the slot was made for (exit code 8). `t3_restore_stock.py --dry-run --backup <file>` shows the address in a backup.
 - **Physical two-button UBOOT entry:** While this firmware is running, pressing **both physical buttons together** (PB07 right + PA11 left) reboots the T3 into `BR35UBOOT1.00` (the screen freezes until flashed or power-cycled). Power-cycle to return to normal operation.
 
 ---

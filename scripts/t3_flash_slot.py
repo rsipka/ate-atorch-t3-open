@@ -8,6 +8,7 @@ SAFETY:
   - Strictly enforces slot size <= 0x133000 (0x5000..0x138000) so VM/BTIF/EXIF/
     key_mac at >= 0x138000 can NEVER be overwritten.
   - Refuses a slot built for another meter model than the firmware found in the device.
+  - --expect-mac refuses any other meter than the one the slot was made for.
   - Remembers the factory MAC read together with that firmware. Every write first checks it over
     the same open USB device, so a meter that was swapped in between is never written.
   - Reads back exact written length from 0x5000 and compares SHA-256 before reset.
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -87,6 +89,12 @@ def model_problem(target: str, installed: str | None, d5p_possible: bool,
     return None
 
 
+def mac_address(text: str) -> str:
+    if not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", text):
+        raise argparse.ArgumentTypeError("expected an address such as AA:BB:CC:DD:EE:FF")
+    return text.upper()
+
+
 def refuse(base_cmd: list[str], problem: str) -> int:
     """Restart the meter without writing, and say so last, where it is not missed."""
     reset_uboot_device(base_cmd, tag="t3_flash")
@@ -105,6 +113,10 @@ def main() -> int:
     parser.add_argument("--model", choices=MODELS, default=None,
                         help="Confirm the model printed on the meter, when the script cannot tell it. "
                              "Does not override a known mismatch")
+    parser.add_argument("--expect-mac", type=mac_address, default=None,
+                        help="Factory MAC of the meter the slot was made for, as shown by "
+                             "t3_restore_stock.py --dry-run. Any other meter is refused")
+    parser.add_argument("--expect-sha256", default=None, help="Refuse the slot file unless it has this SHA-256")
     args = parser.parse_args()
 
     slot = args.slot.expanduser().resolve()
@@ -124,6 +136,10 @@ def main() -> int:
         return 1
 
     want_sha = sha256_file(slot)
+    if args.expect_sha256 and args.expect_sha256.lower() != want_sha:
+        print("[t3_flash] ERROR: the slot file is not the expected one (SHA-256 differs). Nothing was written.",
+              file=sys.stderr)
+        return 1
     print(f"[t3_flash] Slot: {slot} ({size} B = 0x{size:x}, SHA-256={want_sha})")
     print(f"[t3_flash] Write range: 0x{APP_SLOT_OFFSET:x}..0x{APP_SLOT_OFFSET + size:x} (< 0x138000 VM boundary)")
 
@@ -159,14 +175,21 @@ def main() -> int:
                 or not old_path.exists() or old_path.stat().st_size != APP_SLOT_MAX_SIZE):
             print("[t3_flash] ERROR: could not read the installed firmware. Nothing was written.", file=sys.stderr)
             return 4
+        try:
+            live_mac = ":".join(f"{b:02X}" for b in reversed(validate_key_mac_8b(key_mac)[0]))
+        except ValueError:
+            live_mac = None
+        if args.expect_mac and live_mac != args.expect_mac:  # every write below checks for this same meter
+            print(f"[t3_flash] ERROR: this slot is for the meter {args.expect_mac}, but the connected one is "
+                  f"{live_mac or 'without a valid factory MAC'}. Nothing was written.", file=sys.stderr)
+            reset_uboot_device(base_cmd, tag="t3_flash")
+            return 8
         installed = installed_app(old_path.read_bytes())
         problem = model_problem(target, detect_app_model(installed), may_be_d5p(installed), usb_model, args.model)
         if problem:
             return refuse(base_cmd, problem)
         print(f"[t3_flash] Meter model: {target}")
-        try:
-            validate_key_mac_8b(key_mac)
-        except ValueError:
+        if live_mac is None:
             return refuse(base_cmd, "this meter has no valid factory MAC, so it cannot be told apart from another one.")
 
         # R1-10 + R2-02: write + readback BEFORE reset, with UBOOT re-wait & retry on transient USB drop
