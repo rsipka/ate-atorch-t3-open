@@ -147,7 +147,7 @@ scripts/build_f1.sh
   - **Single unified build (`0.6.0-scpi`):** `app.bin = 1,031,488 B`, packed slot **`1,089,536 B`** (`0x10a000`, **`86.3%`** of `0x133000`). Read-only `DIAG:*` queries and `PAGE_DIAG` are always available; disruptive `DIAG:*` commands boot locked (`-221`) and unlock at runtime via `SYSTem:DIAGnostic ON` (cleared on boot/`*RST`).
 - **Supported arguments & environment variables (`scripts/build_f1.sh --help`):**
   - Positional: `scripts/build_f1.sh [template] [out_slot]`
-  - `MODEL=T3|XT369P` — meter to build for (default `T3`); see §6b for the XT369P
+  - `MODEL=T3|XT369P|B50` — meter to build for (default `T3`); see §6b for the XT369P and §6c for the B50
   - `PACK=0|1` — set `0` to stop after `app.bin` without slot packing (default `1`)
   - `JOBS=<n>` — parallel make jobs (default `nproc`)
   - `CLEAN=0|1` — run `make clean` before compiling (default `0`)
@@ -250,6 +250,26 @@ dd if=<xt369p_backup.bin> of=xt369p_recovery_bootloader.bin bs=4096 count=310 st
 The bootloader (`ATORCH D5P_369P V1.0.1`) starts on an XT369P and its update code is the same as on the T3, but this recovery has only been checked offline. It does not check the model of the file, skips the first `0x5000` bytes, and writes from `0x5000` on. Afterwards run the full stock restore (§10.1) to bring back the settings too.
 
 After flashing, compare voltage, current and current direction with a trusted meter at low power before relying on the readings. Use `SETTINGS` → `REVERSE` if the direction is wrong. It advertises over Bluetooth as `XT_MTR`. The D5P, which shares the stock firmware, is not supported.
+
+---
+
+## 6c. ATORCH / Brihere B50 (Experimental, Not Yet Tested on a Meter)
+
+The B50 (DC 5.5 mm plugs, 80 V, 6 A) uses the D5P board without touch. It needs its own build: **never flash a T3 or XT369P build or template on it, or the other way round.** Scaling, current direction and key pins come from its stock `V2.0.2` firmware. The screens are worked with the two keys, see [USER-GUIDE.md](USER-GUIDE.md) §10. The steps are the same as for the XT369P:
+
+```bash
+dd if=<b50_backup.bin> of=.ref/b50_stock_v202_138000.bin bs=4096 count=312 status=none
+python3 scripts/convert_template_v203.py .ref/b50_stock_v202_138000.bin .ref/b50_oem_slot_template_138000.bin
+python3 scripts/t3_restore_stock.py --backup <b50_backup.bin> --dry-run    # check the way back
+MODEL=B50 scripts/build_f1.sh
+.venv/bin/python scripts/t3_flash_slot.py --slot build/b50-f1-scpi-slot.bin
+```
+
+The stock firmware also runs on the B369, which has another current scale and is not supported. The script tells them apart by the USB name; if it cannot, it stops and asks for `--model B50`.
+
+**Way back to stock:** hold both keys for `3 s` to enter `BR35UBOOT1.00`, then restore your backup (§10.1).
+
+After the first start, check voltage, current and current direction at low power with a trusted meter, and `ATTITUDE` against the real position: the orientation of the accelerometer is not known yet.
 
 ---
 

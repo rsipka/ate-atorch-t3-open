@@ -250,3 +250,23 @@ Follow these guidelines for clean, accurate current and energy readings:
    - **Conversion times & sub-10 ms burst pacing (`SENSe:AVERage:CTIMe`, `SENSe:SAMPling:RATE`, `SENSe:SAMPling:STATus?`):** Default `1100,1100 µs` at `100 Hz`. For fast `2–5 ms` inrush or droop capture, select `AVG = 1`, `CTIMe = 588,588` (or `<= 588`), and `SENSe:SAMPling:RATE 500` (`2 ms` `usr_timer` pacing with automatic OS-yield protection under heavy load; tapping `INA226 AVG` on `SETTINGS` while `RATE > 100 Hz` shows an advisory). `Ah`/`Wh` integrate using measured microsecond `dt` while `SC7A20`, barometer, and `D+`/`D-` cadences stay unchanged at every rate (`10..500 Hz`).
 
 *(Full Top vs. Bottom, `[HID]`, and EL15 loaded comparison tables: [calibration.md](scpi/calibration.md) §5 and [ac707n-br35-technical-notes.md](hardware/ac707n-br35-technical-notes.md) §6.1. For browser-based live graphing, flash-log backfill, and remote control over WebBLE or `ws_bridge.py`, see [WebBLE & WebSocket `ZGraph` Console](scpi/web-console.md).)*
+
+---
+
+## 10. B50: Two Keys Instead of Touch
+
+The B50 has no touch. The footer shows what a click / a hold (`0.6 s`) of each key does: `FN` is the Function key, `BR` the Brightness key.
+
+| Screen | `FN` click | `FN` hold | `BR` click | `BR` hold |
+|---|---|---|---|---|
+| **`HOME`, other pages** | Next page | `HOME`, `RIPPLE`: open `MENU`. Graphs: pause. `ATT`, `BARO`: zero. `ABOUT`: open `HELP`. `MIC`, `SPEC`, `VIB` when off: settings | Brightness (100 / 60 / 30 / 10 %) | Screen off; any key turns it on again |
+| **Menus and settings** | Next item | Select, or start editing a value | Previous item | Back |
+| **Editing a value** (amber frame) | `+` | Done | `-` | Done |
+| **Paused graph** | Cursor right | Live again | Cursor left | Live again |
+| **`HELP` topic** | Scroll down | Back | Scroll up | Back |
+
+- **Zero the current:** `SETTINGS` → `ZERO I`, then hold `FN` for `1 s`. `BR` cancels.
+- **Time window of the graphs:** `GRAPHS` → `TIME`.
+- **Bootloader:** both keys for `3 s`. Shorter presses of both do nothing.
+- **Remote lock:** hold `FN` for `3 s` to unlock.
+- Any key closes a popup. The brightness returns to 100 % after a restart.
