@@ -53,6 +53,7 @@ void t3_app_get_task_rcs(int out4[4])
 
 void t3_app_start(void *lcd_cfg)
 {
+    t3_usb_dbg_init();
     const char *serial = build_unit_serial();
     T3_DBG_LOG(T3_DBG_INFO, "[t3-f1] Booting ATORCH " T3_MODEL_NAME " Open Firmware %s (SN %s)\n", T3_FW_VERSION, serial);
 

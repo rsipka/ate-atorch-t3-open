@@ -153,6 +153,7 @@ typedef struct __attribute__((packed)) {
 } t3_usb_dbg_t;
 
 /* T3_DIAG_CANDIDATE: USB crash/log ring hooks called by upstream debug_uart_config.c and user_setup.c */
+void t3_usb_dbg_init(void);
 void t3_usb_dbg_put_log(char a);
 void t3_usb_dbg_put_excpt(char a);
 u8  *t3_usb_dbg_chunk_ptr(u8 chunk);

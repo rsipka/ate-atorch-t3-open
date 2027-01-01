@@ -19,6 +19,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **500 Hz Graph History on the XT369P (`firmware/core/t3_sampler.h`, `firmware/core/t3_model.h`):** The history keeps voltage and current in `2 mV` / `2 mA` steps on the XT369P, so graphs and `TRACe:DATA?` cover its whole `85 V` / `54.7 A` range instead of clipping at `65.5 V` and `32.8 A`. The T3 keeps `1 mV` / `1 mA`.
 - **Screen Lock (hold the left button for `2 s`):** Locks or unlocks touch and single button presses on the meter while measuring and the display carry on. A bar fills while the button is held. A short press of the left button now changes the page on release. `SYSTem:LOCK:SCReen ON|OFF` / `?` does the same over SCPI. Both buttons together still enter the bootloader. Off after a restart; `SYSTem:LOCK:REASon?` reports `LOCAL`, and each change logs `SCR_LOCK`.
 
+### Changed
+- **Better Compressed Update Package (`scripts/t3_ota_push.py`):** About `5 KB` smaller. Firmware since `0.6.0` can install it, but T3 Open Companion needs a version that accepts the new compression settings.
+- **Smaller App and Update Package:** The app no longer contains parts of the vendor SDK that the meter does not use, so an update needs less storage and more log data can stay on the meter during it.
+  - Vendor debug log on the serial test pin (`PB03`). Crash reports stay in `DIAGnostic:CRASh?`, but `LOG_LEN` is now `0` and `SYSTem:DEBug:LEVel` prints nothing.
+  - Classic Bluetooth and its headset and phone profiles. Bluetooth Low Energy, which all clients use, stays.
+  - Codecs for prompt tones, calls and music (`WTG`, `mSBC`, `CVSD`, `SBC`). The microphone, spectrum and audio capture do not use them.
+
 ---
 
 ## [0.6.3] — 2026-12-31
