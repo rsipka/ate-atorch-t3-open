@@ -1284,6 +1284,9 @@ typedef struct {
     int  (*get_units)(void *user_ctx, uint8_t *on);
     int  (*set_bright)(void *user_ctx, uint8_t pct);
     int  (*get_bright)(void *user_ctx, uint8_t *pct);
+    /* Screen off time: index, see t3_scr_off_min() */
+    int  (*set_scr_off)(void *user_ctx, uint8_t idx);
+    int  (*get_scr_off)(void *user_ctx, uint8_t *idx);
 
     /* v0.6.0 Phase 3: 704 KiB LittleFS (MMEMory:*) & standalone logger (DATA:LOG:*) */
     int  (*fs_get_status)(void *user_ctx, char *buf, size_t cap);

@@ -252,6 +252,14 @@ uint8_t t3_scr_off_min(uint8_t idx)
     return k_min[idx % T3_SCR_OFF_COUNT];
 }
 
+int t3_scr_off_idx(int32_t min)
+{
+    for (uint8_t i = 0U; i < T3_SCR_OFF_COUNT; i++) {
+        if (min == (int32_t)t3_scr_off_min(i)) return i;
+    }
+    return -1;
+}
+
 int t3_bright_ok(uint8_t pct)
 {
     return pct >= T3_BRIGHT_MIN && pct <= T3_BRIGHT_MAX && pct % T3_BRIGHT_STEP == 0U;
