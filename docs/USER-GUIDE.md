@@ -275,6 +275,12 @@ Follow these guidelines for clean, accurate current and energy readings:
 
 The B50 has no touch. The footer shows what a click / a hold (`0.6 s`) of each key does: `FN` is the Function key, `BR` the Brightness key.
 
+![B50 keys: the twelve pages as a loop, FN goes forward and BR back](images/ui/b50_keys_pages.png)
+
+![B50 keys: the way through the menus and settings](images/ui/b50_keys_menus.png)
+
+*(Screens from the host renderer with sample values.)*
+
 | Screen | `FN` click | `FN` hold | `BR` click | `BR` hold |
 |---|---|---|---|---|
 | **`HOME`, other pages** | Next page | `HOME`, `RIPPLE`: open `MENU`. Graphs: pause. `ATT`, `BARO`: zero. `ABOUT`: open `HELP`. `MIC`, `SPEC`, `VIB` when off: settings | Previous page | — |
