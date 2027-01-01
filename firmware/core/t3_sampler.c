@@ -17,6 +17,7 @@
 #include "t3_help.h"
 #include "t3_ota.h"
 #include "t3_ble_acl.h"
+#include "t3_ui_style.h"
 #include "t3_dbg.h"
 #include "t3_time.h"
 #include "t3_audio.h"
@@ -32,9 +33,111 @@ extern char report_data_code_size[];
 extern unsigned long jiffies_usec(void);
 extern int jiffies_usec2offset(unsigned long begin, unsigned long end);
 
+#ifndef T3_HAVE_XPORT_HEAP
+#define T3_HAVE_XPORT_HEAP 1
+#endif
+#if T3_HAVE_XPORT_HEAP
+/* Defined in SDK cpu/br35/liba/system.a (no SDK header); FreeRTOS signature verified by link + SAME check. */
+extern size_t xPortGetFreeHeapSize(void);
+extern size_t xPortGetMinimumEverFreeHeapSize(void);
+#endif
+
 extern unsigned long jiffies_msec(void);
 static inline uint32_t t3_now_ms(void) { return (uint32_t)jiffies_msec(); }
 extern int t3_bsp_ina226_set_config(u16 cfg_reg);
+
+/* BR35 uCOS-II task_info bridge (verified in sdk.lst: task_info_add c06aab0,
+ * task_info_update_runtime 11424c, task_info_reset c06a9bc, simple_task_info_list_get). */
+extern void        *task_info_list_head_get(void);
+extern void         task_info_enter_critical(void);
+extern void         task_info_exit_critical(void);
+extern void        *task_get_current_handle(void);
+extern const char  *pcTaskName(void *tcb);
+extern uint32_t     uxTaskStack(void *tcb);
+extern uint32_t     uxTaskStackDepth(void *tcb);
+
+typedef struct t3_os_ti_node {
+    struct t3_os_ti_node *next;    /* +0x00 */
+    struct t3_os_ti_node *prev;    /* +0x04 */
+    void                 *tcb;     /* +0x08 */
+    uint32_t              runtime; /* +0x0c */
+    uint32_t              t_out;   /* +0x10 */
+    uint32_t              max_wd;  /* +0x14: never reset by task_info_reset() */
+    uint32_t              t_in;    /* +0x18 */
+    uint32_t              t_last;  /* +0x1c */
+} t3_os_ti_node_t;
+
+static const char *const k_t3_task_names[T3_TASK_COUNT] = {
+    "t3_sampler", "t3_audio", "t3_scpi", "t3_ui"
+};
+
+static const uint16_t k_t3_task_wds[T3_TASK_COUNT] = {
+    T3_STACK_SAMPLER_WDS, T3_STACK_AUDIO_WDS, T3_STACK_SCPI_WDS, T3_STACK_UI_WDS
+};
+
+static int br35_stack_bind_self(t3_task_id_t id, uint16_t size_words,
+                                uintptr_t *out_stk_top)
+{
+    (void)id;
+    void *cur = task_get_current_handle();
+    if (!cur) return -1;
+    uint32_t depth = uxTaskStackDepth(cur);
+    uint32_t lo    = uxTaskStack(cur);
+    if (depth != (uint32_t)size_words || lo == 0U) return -1;
+    if (out_stk_top) *out_stk_top = (uintptr_t)lo + (uintptr_t)depth * 4U;
+    return 0;
+}
+
+static void br35_stack_sync_all(void)
+{
+    t3_os_ti_node_t *head = (t3_os_ti_node_t *)task_info_list_head_get();
+    if (!head) return;
+    uint32_t snap_used[T3_TASK_COUNT] = { 0U, 0U, 0U, 0U };
+    uint8_t  snap_seen[T3_TASK_COUNT] = { 0U, 0U, 0U, 0U };
+
+    task_info_enter_critical();
+    for (t3_os_ti_node_t *p = head->next; p && p != head; p = p->next) {
+        if (!p->tcb) continue;
+        const char *nm = pcTaskName(p->tcb);
+        if (!nm) continue;
+        for (int i = 0; i < (int)T3_TASK_COUNT; i++) {
+            if (strcmp(nm, k_t3_task_names[i]) == 0) {
+                uint32_t depth = uxTaskStackDepth(p->tcb);
+                uint32_t mw    = p->max_wd;
+                if (depth == (uint32_t)k_t3_task_wds[i]) {
+                    /* Fallback for tasks that blocked before task_info_add() ran (e.g. idle t3_audio):
+                     * read current saved SP from TCB+0 (verified task_info_update_runtime 114282). */
+                    uint32_t cur_sp = *(const volatile uint32_t *)p->tcb;
+                    uint32_t lo     = uxTaskStack(p->tcb);
+                    if (lo != 0U && cur_sp >= lo) {
+                        uint32_t free_wd = (cur_sp - lo) >> 2;
+                        if (free_wd <= depth) {
+                            uint32_t cur_wd = depth - free_wd;
+                            if (cur_wd > mw) mw = cur_wd;
+                        }
+                    }
+                    if (mw <= depth) {
+                        snap_used[i] = mw * 4U;
+                        snap_seen[i] = 1U;
+                    }
+                }
+                break;
+            }
+        }
+    }
+    task_info_exit_critical();
+
+    for (int i = 0; i < (int)T3_TASK_COUNT; i++) {
+        if (snap_seen[i]) {
+            t3_stack_record_hwm((t3_task_id_t)i, snap_used[i], 0U, 0U);
+        }
+    }
+}
+
+static const t3_stack_os_ops_t s_br35_stack_ops = {
+    .bind_self = br35_stack_bind_self,
+    .sync_all  = br35_stack_sync_all,
+};
 
 /* INA226 CONFIG (reg 0x00) helper:
  *   bits 11:9 = AVG (000=1, 001=4, 010=16, 011=64, 100=128)
@@ -50,6 +153,11 @@ static u16                s_usr_tmr_id = 0U;
 static t3_meas_snapshot_t s_snap;
 static spinlock_t         s_time_lock;
 static t3_time_state_t    s_time;
+static spinlock_t         s_mem_lock;
+static uint32_t           s_heap_boot_floor = 0U; /* boot-lifetime floor; never reset by *RST */
+static uint32_t           s_heap_probes     = 0U;
+static uint32_t           s_heap_port_free  = 0U;
+static uint32_t           s_heap_port_min   = 0U;
 static spinlock_t         s_evlog_lock;
 static t3_evlog_t         s_evlog;
 static volatile uint8_t   s_evlog_ready = 0;
@@ -106,6 +214,51 @@ static volatile uint16_t  s_req_vib_hold_ms = 0;
 static void evlog_lock_cb(void *ctx)   { (void)ctx; spin_lock(&s_evlog_lock); }
 static void evlog_unlock_cb(void *ctx) { (void)ctx; spin_unlock(&s_evlog_lock); }
 
+static inline void sampler_read_port_heap(uint32_t *out_free, uint32_t *out_min)
+{
+#if T3_HAVE_XPORT_HEAP
+    if (out_free) *out_free = (uint32_t)xPortGetFreeHeapSize();
+    if (out_min)  *out_min  = (uint32_t)xPortGetMinimumEverFreeHeapSize();
+#else
+    if (out_free) *out_free = 0U;
+    if (out_min)  *out_min  = 0U;
+#endif
+}
+
+static void sampler_mem_record(uint32_t cur_free, uint32_t port_free,
+                               uint32_t port_min, uint8_t is_probe)
+{
+    spin_lock(&s_mem_lock);
+    t3_mem_sample_update(cur_free, &s_heap_boot_floor);
+    s_heap_port_free = port_free;
+    s_heap_port_min  = port_min;
+    if (is_probe) {
+        s_heap_probes++;
+    }
+    spin_unlock(&s_mem_lock);
+}
+
+static void sampler_mem_probe_cb(void)
+{
+    uint32_t cur_free = (uint32_t)memory_get_size(P_MEMORY_UNUSED);
+    uint32_t pf = 0U, pm = 0U;
+    sampler_read_port_heap(&pf, &pm);
+    sampler_mem_record(cur_free, pf, pm, 1U);
+    /* Also latch the caller's live SP inside deep allocation paths (OTA verify/commit, audio) */
+    void *cur = task_get_current_handle();
+    if (cur) {
+        const char *nm = pcTaskName(cur);
+        if (nm) {
+            for (int i = 0; i < (int)T3_TASK_COUNT; i++) {
+                if (strcmp(nm, k_t3_task_names[i]) == 0) {
+                    t3_stack_mark_sp((t3_task_id_t)i);
+                    break;
+                }
+            }
+        }
+    }
+}
+
 static inline void time_now_locked(uint64_t *ts_ms, uint8_t *synced)
 {
     spin_lock(&s_time_lock);
@@ -125,44 +278,109 @@ static inline uint64_t time_uptime_locked(void)
  *   - Fast ring: 5 Hz (200 ms) x 75 pts  = 15 s (serves 5s & 15s windows)
  *   - Slow ring: 1 Hz (1000 ms) x 300 pts = 300 s (serves 60s & 300s windows)
  */
-typedef struct {
-    int32_t  v_mv[T3_HIST_FAST_LEN];
-    int32_t  i_ma[T3_HIST_FAST_LEN];
-    int32_t  p_mw[T3_HIST_FAST_LEN];
-    int16_t  dp_mv[T3_HIST_FAST_LEN];
-    int16_t  dm_mv[T3_HIST_FAST_LEN];
-    int16_t  temp_dc[T3_HIST_FAST_LEN];
-    uint16_t vib_rms[T3_HIST_FAST_LEN];
-    uint16_t vib_peak[T3_HIST_FAST_LEN];
-    uint16_t mic_db[T3_HIST_FAST_LEN];
-    uint16_t head;
-    uint16_t count;
-} hist_fast_t;
+/* Phase G4 multi-tier cascading history (z-comp/graphing graph_cascade):
+ *   Group A (Power): 500 Hz 10 s Raw T1 (20,000 B) + 30/60/240 s min/max (8,640 B) = 28,640 B
+ *   Group B1 (USB):  10 Hz 12 s Raw T1 (720 B) + 60/240 s min/max (2,880 B)        =  3,600 B
+ *   Group B2 (VIB):  100 Hz pure envelope 12/60/240 s max-only (960+480+960 B)     =  2,400 B
+ *   Group B3 (MIC):  20 Hz 12 s Raw T1 (240 B) + 60/240 s min/max (720 B)          =    960 B
+ *   Total static cascade buffers = 35,600 B gross (reclaiming 12,592 B legacy rings/scratch). */
+static OS_MUTEX        s_graph_mutex;
+static graph_cascade_t s_cas_pwr;
+static graph_cascade_t s_cas_usb;
+static graph_cascade_t s_cas_vib;
+static graph_cascade_t s_cas_mic;
 
-typedef struct {
-    int32_t  v_mv[T3_HIST_SLOW_LEN];
-    int32_t  i_ma[T3_HIST_SLOW_LEN];
-    int32_t  p_mw[T3_HIST_SLOW_LEN];
-    int16_t  dp_mv[T3_HIST_SLOW_LEN];
-    int16_t  dm_mv[T3_HIST_SLOW_LEN];
-    int16_t  temp_dc[T3_HIST_SLOW_LEN];
-    uint16_t vib_rms[T3_HIST_SLOW_LEN];
-    uint16_t vib_peak[T3_HIST_SLOW_LEN];
-    uint16_t mic_db[T3_HIST_SLOW_LEN];
-    uint16_t head;
-    uint16_t count;
-} hist_slow_t;
+static uint8_t s_pwr_t1[T3_PWR_T1_CAP * 4U];
+static uint8_t s_pwr_e30[T3_GRAPH_COLS * 12U];
+static uint8_t s_pwr_e60[T3_GRAPH_COLS * 12U];
+static uint8_t s_pwr_e240[T3_GRAPH_COLS * 12U];
 
-static hist_fast_t s_hfast;
-static hist_slow_t s_hslow;
+static uint8_t s_usb_t1[120U * 6U];
+static uint8_t s_usb_e60[120U * 12U];
+static uint8_t s_usb_e240[120U * 12U];
 
-/* 1-second boxcar accumulator for anti-aliased 1 Hz slow ring */
-static int64_t  s_acc_v = 0, s_acc_i = 0, s_acc_p = 0;
-static int32_t  s_acc_dp = 0, s_acc_dm = 0, s_acc_t = 0;
-static uint32_t s_acc_vrms = 0, s_acc_mic = 0;
-static uint16_t s_acc_vpk_max = 0;
-static uint8_t  s_acc_n = 0;
-static uint8_t  s_acc_t_valid_n = 0;
+static uint8_t s_vib_e12[T3_GRAPH_COLS * 4U];
+static uint8_t s_vib_e60[120U * 4U];
+static uint8_t s_vib_e240[T3_GRAPH_COLS * 4U];
+
+static uint8_t s_mic_t1[240U * 1U];
+static uint8_t s_mic_e60[120U * 2U];
+static uint8_t s_mic_e240[240U * 2U];
+
+static int32_t t3_derive_power_mw(const int32_t *raw, uint8_t raw_mask,
+                                  bool *out_valid, void *ctx)
+{
+    (void)ctx;
+    if ((raw_mask & 0x03U) != 0x03U) {
+        *out_valid = false;
+        return 0;
+    }
+    uint32_t v = (raw[0] > 0) ? (uint32_t)raw[0] : 0U;
+    uint32_t a = (raw[1] < 0) ? (uint32_t)(-raw[1]) : (uint32_t)raw[1];
+    *out_valid = true;
+    return (int32_t)((v * a + 500U) / 1000U);
+}
+
+static void sampler_graphs_init(void)
+{
+    graph_cascade_cfg_t cfg;
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.u8RawCh          = 2U;
+    cfg.u8DerCh          = 1U;
+    cfg.u16ActiveRate_hz = T3_SAMP_RATE_DEF_HZ;
+    cfg.u32T1Cap         = T3_PWR_T1_CAP;
+    cfg.pvT1Buf          = s_pwr_t1;
+    cfg.asCh[0]          = (graph_ch_desc_t){ graphCH_U16, graphCH_U16, 1U,  false, 0 };
+    cfg.asCh[1]          = (graph_ch_desc_t){ graphCH_I16, graphCH_I16, 1U,  false, 0 };
+    cfg.asCh[2]          = (graph_ch_desc_t){ graphCH_U16, graphCH_U16, 10U, false, 0 };
+    cfg.apfDerive[0]     = t3_derive_power_mw;
+    cfg.u8NumTiers       = 3U;
+    cfg.asTiers[0]       = (graph_tier_cfg_t){ 125U,  T3_GRAPH_COLS, graphENV_MINMAX, s_pwr_e30 };
+    cfg.asTiers[1]       = (graph_tier_cfg_t){ 250U,  T3_GRAPH_COLS, graphENV_MINMAX, s_pwr_e60 };
+    cfg.asTiers[2]       = (graph_tier_cfg_t){ 1000U, T3_GRAPH_COLS, graphENV_MINMAX, s_pwr_e240 };
+    vGraphCascadeInit(&s_cas_pwr, &cfg);
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.u8RawCh          = 3U;
+    cfg.u8DerCh          = 0U;
+    cfg.u16ActiveRate_hz = 10U;
+    cfg.u32T1Cap         = 120U;
+    cfg.pvT1Buf          = s_usb_t1;
+    cfg.asCh[0]          = (graph_ch_desc_t){ graphCH_I16, graphCH_I16, 1U, false, 0 };
+    cfg.asCh[1]          = (graph_ch_desc_t){ graphCH_I16, graphCH_I16, 1U, false, 0 };
+    cfg.asCh[2]          = (graph_ch_desc_t){ graphCH_I16, graphCH_I16, 1U, true,  T3_HIST_TEMP_INVALID };
+    cfg.u8NumTiers       = 2U;
+    cfg.asTiers[0]       = (graph_tier_cfg_t){ 500U,  120U, graphENV_MINMAX, s_usb_e60 };
+    cfg.asTiers[1]       = (graph_tier_cfg_t){ 2000U, 120U, graphENV_MINMAX, s_usb_e240 };
+    vGraphCascadeInit(&s_cas_usb, &cfg);
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.u8RawCh          = 2U;
+    cfg.u8DerCh          = 0U;
+    cfg.u16ActiveRate_hz = 100U;
+    cfg.u32T1Cap         = 0U;
+    cfg.pvT1Buf          = NULL;
+    cfg.asCh[0]          = (graph_ch_desc_t){ graphCH_U16, graphCH_U16, 1U, false, 0 };
+    cfg.asCh[1]          = (graph_ch_desc_t){ graphCH_U16, graphCH_U16, 1U, false, 0 };
+    cfg.u8NumTiers       = 3U;
+    cfg.asTiers[0]       = (graph_tier_cfg_t){ 50U,   T3_GRAPH_COLS, graphENV_MAX_ONLY, s_vib_e12 };
+    cfg.asTiers[1]       = (graph_tier_cfg_t){ 500U,  120U,          graphENV_MAX_ONLY, s_vib_e60 };
+    cfg.asTiers[2]       = (graph_tier_cfg_t){ 1000U, T3_GRAPH_COLS, graphENV_MAX_ONLY, s_vib_e240 };
+    vGraphCascadeInit(&s_cas_vib, &cfg);
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.u8RawCh          = 1U;
+    cfg.u8DerCh          = 0U;
+    cfg.u16ActiveRate_hz = 20U;
+    cfg.u32T1Cap         = 240U;
+    cfg.pvT1Buf          = s_mic_t1;
+    cfg.asCh[0]          = (graph_ch_desc_t){ graphCH_U8, graphCH_U8, 1U, false, 0 };
+    cfg.u8NumTiers       = 2U;
+    cfg.asTiers[0]       = (graph_tier_cfg_t){ 500U,  120U, graphENV_MINMAX, s_mic_e60 };
+    cfg.asTiers[1]       = (graph_tier_cfg_t){ 1000U, 240U, graphENV_MINMAX, s_mic_e240 };
+    vGraphCascadeInit(&s_cas_mic, &cfg);
+}
 
 /* Calibration (read-only OEM + RAM zero offset; precomputed float LSB scales) */
 static float    s_v_uv_per_lsb  = T3_INA226_VBUS_LSB_V * 1e6f;
@@ -196,7 +414,7 @@ static t3_ripple_cal_t   s_ripp_cal       = { 1.0f, 0.0f, 0.0f, 0.0f };
 static t3_trim_cal_t     s_trim_cal       = { 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, T3_I_REV_AUTO };
 static uint8_t           s_i_rev_auto     = 0U; /* default direction of s_board */
 static uint8_t           s_board          = T3_BOARD_UNKNOWN;
-static t3_board_guard_t  s_board_guard; /* sampler task only */
+static t3_board_guard_t  s_board_guard; /* written by the sampler task only */
 static t3_oem_cal_t      s_oem_cal        = { 1.0f, 1.0f, 0.0f, 0.0f };
 static uint8_t           s_oem_cal_valid  = 0U;
 static t3_nvcal_engine_t s_nvcal;
@@ -306,18 +524,27 @@ static uint8_t i_dir_locked(void)
 static void flip_current_locked(void)
 {
     t3_meas_flip_current(&s_snap);
-    for (uint32_t i = 0U; i < T3_HIST_FAST_LEN; i++) s_hfast.i_ma[i] = -s_hfast.i_ma[i];
-    for (uint32_t i = 0U; i < T3_HIST_SLOW_LEN; i++) s_hslow.i_ma[i] = -s_hslow.i_ma[i];
-    s_acc_i = -s_acc_i;
+    os_mutex_pend(&s_graph_mutex, 0);
+    vGraphCascadeNegateCh(&s_cas_pwr, 1U);
+    os_mutex_post(&s_graph_mutex);
 }
 
-static void sampler_set_board(uint8_t board)
+/* Bring s_snap in line with a new mode or detection state. Call in the same s_snap_mutex section
+ * that changed it, with the effective direction from before the change. */
+static void direction_sync_locked(uint8_t old_rev)
+{
+    if (i_reverse_locked() != old_rev) flip_current_locked();
+    s_snap.i_dir = i_dir_locked();
+}
+
+static void sampler_set_board(uint8_t board, uint8_t is_retry)
 {
     os_mutex_pend(&s_snap_mutex, 0);
     uint8_t old_rev = i_reverse_locked();
+    if (is_retry) s_board_guard.tries++;
     s_board      = board;
     s_i_rev_auto = t3_meas_i_reverse_auto(board);
-    if (i_reverse_locked() != old_rev) flip_current_locked();
+    direction_sync_locked(old_rev);
     os_mutex_post(&s_snap_mutex);
 }
 
@@ -327,8 +554,8 @@ static void sampler_board_guard(uint32_t now_ms)
     t3_board_act_t act = t3_board_guard_step(&s_board_guard, s_board, t3_sampler_get_curr_rev_mode());
     if (act == T3_BOARD_ACT_RETRY) {
         uint8_t board = t3_bsp_detect_board();
+        sampler_set_board(board, 1U);
         if (board != T3_BOARD_UNKNOWN) {
-            sampler_set_board(board);
             t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "BOARD_LATE", (int32_t)board,
                                  (int32_t)s_board_guard.tries);
         }
@@ -365,7 +592,7 @@ static int sampler_nvcal_load_apply(void)
     s_ripp_cal     = lripp;
     uint8_t old_rev = i_reverse_locked();
     s_trim_cal     = ltrim;
-    if (i_reverse_locked() != old_rev) flip_current_locked();
+    direction_sync_locked(old_rev);
     s_cal_ram_mask = pst.valid ? pst.valid_mask : 0U;
     s_cal_imu_ts   = pst.valid ? pst.imu_epoch_s : 0U;
     s_cal_ripp_ts  = pst.valid ? pst.ripp_epoch_s : 0U;
@@ -379,116 +606,7 @@ static int sampler_nvcal_load_apply(void)
     return 0;
 }
 
-static void hist_push_locked(int32_t v_mv, int32_t i_ma, int32_t p_mw,
-                             int16_t dp_mv, int16_t dm_mv, int16_t temp_dc,
-                             uint16_t vib_rms, uint16_t vib_peak, uint16_t mic_db)
-{
-    /* Fast 5 Hz ring */
-    uint16_t fi = s_hfast.head;
-    s_hfast.v_mv[fi]     = v_mv;
-    s_hfast.i_ma[fi]     = i_ma;
-    s_hfast.p_mw[fi]     = p_mw;
-    s_hfast.dp_mv[fi]    = dp_mv;
-    s_hfast.dm_mv[fi]    = dm_mv;
-    s_hfast.temp_dc[fi]  = temp_dc;
-    s_hfast.vib_rms[fi]  = vib_rms;
-    s_hfast.vib_peak[fi] = vib_peak;
-    s_hfast.mic_db[fi]   = mic_db;
-    s_hfast.head = (uint16_t)((fi + 1U) % T3_HIST_FAST_LEN);
-    if (s_hfast.count < T3_HIST_FAST_LEN) {
-        s_hfast.count++;
-    }
-
-    /* Accumulate 5 samples (1.0 s) into slow 1 Hz ring */
-    s_acc_v    += v_mv;
-    s_acc_i    += i_ma;
-    s_acc_p    += p_mw;
-    s_acc_dp   += dp_mv;
-    s_acc_dm   += dm_mv;
-    t3_temp_decim_step(&s_acc_t, &s_acc_t_valid_n, temp_dc);
-    s_acc_vrms += vib_rms;
-    s_acc_mic  += mic_db;
-    if (vib_peak > s_acc_vpk_max) s_acc_vpk_max = vib_peak;
-    s_acc_n++;
-    if (s_acc_n >= 5U) {
-        uint16_t si = s_hslow.head;
-        s_hslow.v_mv[si]     = (int32_t)(s_acc_v / 5LL);
-        s_hslow.i_ma[si]     = (int32_t)(s_acc_i / 5LL);
-        s_hslow.p_mw[si]     = (int32_t)(s_acc_p / 5LL);
-        s_hslow.dp_mv[si]    = (int16_t)(s_acc_dp / 5);
-        s_hslow.dm_mv[si]    = (int16_t)(s_acc_dm / 5);
-        s_hslow.temp_dc[si]  = t3_temp_decim_flush(&s_acc_t, &s_acc_t_valid_n);
-        s_hslow.vib_rms[si]  = (uint16_t)(s_acc_vrms / 5U);
-        s_hslow.vib_peak[si] = s_acc_vpk_max;
-        s_hslow.mic_db[si]   = (uint16_t)(s_acc_mic / 5U);
-        s_hslow.head = (uint16_t)((si + 1U) % T3_HIST_SLOW_LEN);
-        if (s_hslow.count < T3_HIST_SLOW_LEN) {
-            s_hslow.count++;
-        }
-        s_acc_v = s_acc_i = s_acc_p = 0;
-        s_acc_dp = s_acc_dm = 0;
-        s_acc_vrms = s_acc_mic = 0;
-        s_acc_vpk_max = 0;
-        s_acc_n = 0;
-    }
-}
-
-static void calc_stat_u16(const uint16_t *arr, uint16_t n, t3_stat_i32_t *st)
-{
-    if (n == 0U) {
-        st->min = st->avg = st->max = 0;
-        return;
-    }
-    int32_t mn = arr[0], mx = arr[0];
-    int64_t sum = 0;
-    for (uint16_t i = 0; i < n; i++) {
-        int32_t v = (int32_t)arr[i];
-        if (v < mn) mn = v;
-        if (v > mx) mx = v;
-        sum += v;
-    }
-    st->min   = mn;
-    st->max   = mx;
-    st->avg   = (int32_t)(sum / (int64_t)n);
-}
-
-static void calc_stat_i32(const int32_t *arr, uint16_t n, t3_stat_i32_t *st)
-{
-    if (n == 0U) {
-        st->min = st->avg = st->max = 0;
-        return;
-    }
-    int32_t mn = arr[0], mx = arr[0];
-    int64_t sum = 0;
-    for (uint16_t i = 0; i < n; i++) {
-        int32_t v = arr[i];
-        if (v < mn) mn = v;
-        if (v > mx) mx = v;
-        sum += v;
-    }
-    st->min   = mn;
-    st->max   = mx;
-    st->avg   = (int32_t)(sum / (int64_t)n);
-}
-
-static void calc_stat_i16(const int16_t *arr, uint16_t n, t3_stat_i32_t *st)
-{
-    if (n == 0U) {
-        st->min = st->avg = st->max = 0;
-        return;
-    }
-    int32_t mn = arr[0], mx = arr[0];
-    int64_t sum = 0;
-    for (uint16_t i = 0; i < n; i++) {
-        int32_t v = arr[i];
-        if (v < mn) mn = v;
-        if (v > mx) mx = v;
-        sum += v;
-    }
-    st->min   = mn;
-    st->max   = mx;
-    st->avg   = (int32_t)(sum / (int64_t)n);
-}
+/* Legacy 5 Hz/1 Hz history helpers removed in Phase G4 (replaced by vendor/graphing/graph_cascade). */
 
 /* Classify SC7A20 milli-g (~1000 = 1g, verified on hardware: Z=1097 flat) into 0/90/180/270.
  * Returns -1 if flat or ambiguous (keep previous orientation).
@@ -698,11 +816,14 @@ static void sampler_update_pacing(uint16_t rate_hz, uint16_t *active_rate_hz, ui
     }
     os_mutex_pend(&s_snap_mutex, 0);
     t3_samp_pace_reset_stats(&s_pace, now_ms, rate_hz);
+    os_mutex_pend(&s_graph_mutex, 0);
+    vGraphCascadeSetRate(&s_cas_pwr, rate_hz);
+    os_mutex_post(&s_graph_mutex);
     os_mutex_post(&s_snap_mutex);
     if (active_rate_hz) *active_rate_hz = rate_hz;
 }
 
-static void sampler_task(void *priv)
+static __attribute__((noinline)) void sampler_task(void *priv)
 {
     (void)priv;
 
@@ -728,7 +849,7 @@ static void sampler_task(void *priv)
 
     const t3_sensor_inventory_t *boot_inv = t3_bsp_get_inventory();
     sampler_set_board(boot_inv->bmp280_ok ? T3_BOARD_BMP280 :
-                      boot_inv->ens220_ok ? T3_BOARD_ENS220 : T3_BOARD_UNKNOWN);
+                      boot_inv->ens220_ok ? T3_BOARD_ENS220 : T3_BOARD_UNKNOWN, 0U);
 
     t3_nvcal_init(&s_nvcal, &s_bsp_nvcal_ops, NULL);
     (void)sampler_nvcal_load_apply();
@@ -737,6 +858,9 @@ static void sampler_task(void *priv)
 
     uint32_t init_heap_tot  = (uint32_t)memory_get_size(P_MEMORY_TOTAL);
     uint32_t init_heap_free = (uint32_t)memory_get_size(P_MEMORY_UNUSED);
+    uint32_t init_pf = 0U, init_pm = 0U;
+    sampler_read_port_heap(&init_pf, &init_pm);
+    sampler_mem_record(init_heap_free, init_pf, init_pm, 0U);
 
     os_mutex_pend(&s_snap_mutex, 0);
     s_snap.vbus_min_uv           = 0x7FFFFFFF;
@@ -866,6 +990,9 @@ static void sampler_task(void *priv)
                 }
                 uint64_t up_ms = time_uptime_locked();
                 uint32_t cur_free = (uint32_t)memory_get_size(P_MEMORY_UNUSED);
+                uint32_t pf = 0U, pm = 0U;
+                sampler_read_port_heap(&pf, &pm);
+                sampler_mem_record(cur_free, pf, pm, 0U);
                 os_mutex_pend(&s_snap_mutex, 0);
                 if (mic_rc == 0 || !en) {
                     t3_mic_set_enabled(&s_mic, en, up_ms);
@@ -901,6 +1028,9 @@ static void sampler_task(void *priv)
                 t3_audio_invalidate_fft();
                 uint64_t up_ms = time_uptime_locked();
                 uint32_t cur_free = (uint32_t)memory_get_size(P_MEMORY_UNUSED);
+                uint32_t pf = 0U, pm = 0U;
+                sampler_read_port_heap(&pf, &pm);
+                sampler_mem_record(cur_free, pf, pm, 0U);
                 os_mutex_pend(&s_snap_mutex, 0);
                 if (src_rc == 0) {
                     (void)t3_mic_set_srate(&s_mic, req_sr, up_ms);
@@ -993,17 +1123,14 @@ static void sampler_task(void *priv)
             t3_meas_minmax_reset(&s_snap);
             s_snap.max_loop_ms           = 0; /* R2-04: reset loop watermark on SENS:ACC:RES and *RST */
             s_snap.heap_min_free_sampled = s_snap.heap_free_b; /* P2: reset sampled heap floor */
-            s_hfast.head          = 0;
-            s_hfast.count         = 0;
-            s_hslow.head          = 0;
-            s_hslow.count         = 0;
-            s_acc_v = s_acc_i = s_acc_p = 0;
-            s_acc_dp = s_acc_dm = s_acc_t = 0;
-            s_acc_vrms = s_acc_mic = 0;
-            s_acc_vpk_max = 0;
-            s_acc_n = 0;
-            s_acc_t_valid_n = 0;
+            os_mutex_pend(&s_graph_mutex, 0);
+            vGraphCascadeClear(&s_cas_pwr);
+            vGraphCascadeClear(&s_cas_usb);
+            vGraphCascadeClear(&s_cas_vib);
+            vGraphCascadeClear(&s_cas_mic);
+            os_mutex_post(&s_graph_mutex);
             os_mutex_post(&s_snap_mutex);
+            t3_ui_reset_graph_hold();
             t3_ui_reset_timing_stats();
             t3_sampler_log_event(T3_EVSEV_INFO, T3_EVSRC_PWR, "ACC_RESET", 0, 0);
         }
@@ -1082,7 +1209,6 @@ static void sampler_task(void *priv)
                 s_snap.timestamp_ms    = now_ms;
                 s_snap.session_time_ms = sess_ms;
                 s_snap.ina_valid       = 1;
-                s_snap.i_dir           = i_dir_locked();
                 s_snap.vbus_uv      = v_uv;
                 s_snap.ibus_ua      = i_ua;
                 s_snap.power_uw     = p_uw;
@@ -1103,6 +1229,12 @@ static void sampler_task(void *priv)
                 /* P3 / D7: gated-absolute Ah/Wh/active_time_ms integrated with measured dt_us */
                 t3_acc_integ_step(&acc_integ, db_in_zero, abs_i_ua, p_uw, dt_us,
                                   &s_snap.charge_uas, &s_snap.energy_uws, &s_snap.active_time_ms);
+
+                /* Phase G4: feed Group A cascade on EVERY valid INA226 sample (10..500 Hz) */
+                int32_t pwr_raw[2] = { v_uv / 1000, i_ua / 1000 };
+                os_mutex_pend(&s_graph_mutex, 0);
+                vGraphCascadePush(&s_cas_pwr, pwr_raw);
+                os_mutex_post(&s_graph_mutex);
                 os_mutex_post(&s_snap_mutex);
             } else {
                 uint64_t sess_ms = t3_sess_timer_step(&sess_tmr, dt_us);
@@ -1146,6 +1278,10 @@ static void sampler_task(void *priv)
                     s_vib_last_mean = bmean;
                     s_vib_has_mean  = 1U;
                 }
+                int32_t vib_raw[2] = { (int32_t)s_vib.last_rms_mg, (int32_t)s_vib.last_peak_mg };
+                os_mutex_pend(&s_graph_mutex, 0);
+                vGraphCascadePush(&s_cas_vib, vib_raw);
+                os_mutex_post(&s_graph_mutex);
                 os_mutex_post(&s_snap_mutex);
 
                 if (vev.flags & T3_VIB_EV_START) {
@@ -1179,6 +1315,10 @@ static void sampler_task(void *priv)
                 t3_mic_event_t mev;
                 os_mutex_pend(&s_snap_mutex, 0);
                 int changed = t3_mic_update(&s_mic, db_rel, up_ms, &mev);
+                int32_t mic_raw[1] = { (int32_t)s_mic.last_dbrel };
+                os_mutex_pend(&s_graph_mutex, 0);
+                vGraphCascadePush(&s_cas_mic, mic_raw);
+                os_mutex_post(&s_graph_mutex);
                 os_mutex_post(&s_snap_mutex);
                 if (changed) {
                     const char *tag = "MIC_MID";
@@ -1252,6 +1392,14 @@ static void sampler_task(void *priv)
             s_snap.dm_uv       = dm_mv * 1000;
             s_snap.temp_valid  = (ntc_rc == 0) ? 1U : 0U;
             s_snap.temp_deci_c = (ntc_rc == 0) ? ntc_dc : 0;
+            int32_t usb_raw[3] = {
+                dp_mv,
+                dm_mv,
+                (ntc_rc == 0) ? (int32_t)ntc_dc : (int32_t)T3_HIST_TEMP_INVALID
+            };
+            os_mutex_pend(&s_graph_mutex, 0);
+            vGraphCascadePush(&s_cas_usb, usb_raw);
+            os_mutex_post(&s_graph_mutex);
             int hid_fired = t3_hid_adv_step(&s_hid_adv, &s_adv, &s_popup,
                                             hid_att, now_ms, &hid_live);
             if (hid_fired) {
@@ -1324,19 +1472,6 @@ static void sampler_task(void *priv)
             (void)t3_ui_get_rotation(NULL, &ui_rot);
 
             os_mutex_pend(&s_snap_mutex, 0);
-            if (s_snap.ina_valid) {
-                hist_push_locked(
-                    s_snap.vbus_uv / 1000,
-                    s_snap.ibus_ua / 1000,
-                    (int32_t)(s_snap.power_uw / 1000LL),
-                    (int16_t)(s_snap.dp_uv / 1000),
-                    (int16_t)(s_snap.dm_uv / 1000),
-                    s_snap.temp_valid ? s_snap.temp_deci_c : T3_HIST_TEMP_INVALID,
-                    s_vib.enabled ? s_vib.last_rms_mg : 0U,
-                    s_vib.enabled ? s_vib.last_peak_mg : 0U,
-                    s_mic.enabled ? (uint16_t)s_mic.last_dbrel : 0U
-                );
-            }
             if (acc_ok) {
                 int16_t cx = acc.ax, cy = acc.ay, cz = acc.az;
                 if (!att_view_on) {
@@ -1395,7 +1530,10 @@ static void sampler_task(void *priv)
                 last_mem_ms = now_ms;
             }
             uint32_t hf = (uint32_t)memory_get_size(P_MEMORY_UNUSED);
+            uint32_t pf = 0U, pm = 0U;
+            sampler_read_port_heap(&pf, &pm);
             uint32_t ht = (uint32_t)memory_get_size(P_MEMORY_TOTAL);
+            sampler_mem_record(hf, pf, pm, 0U);
             os_mutex_pend(&s_snap_mutex, 0);
             s_snap.heap_total_b = ht;
             s_snap.heap_free_b  = hf;
@@ -1430,6 +1568,7 @@ static void sampler_task(void *priv)
 
         /* R1-12 / P3-B1: track worst-case loop duration in ms & us */
         int loop_du = jiffies_usec2offset(loop_start_us, jiffies_usec());
+        t3_stack_mark_sp(T3_TASK_SAMPLER);
         uint32_t loop_us = (loop_du > 0 && loop_du < 60000000) ? (uint32_t)loop_du : 0U;
         uint32_t loop_ms = (loop_us + 500U) / 1000U;
         if (loop_ms > s_snap.max_loop_ms && loop_ms < 60000U) {
@@ -1475,6 +1614,14 @@ static void sampler_task(void *priv)
     }
 }
 
+static void sampler_task_entry(void *priv)
+{
+    volatile uint32_t anchor = 0U;
+    t3_stack_task_register(T3_TASK_SAMPLER, (uintptr_t)&anchor);
+    __asm__ volatile("" ::: "memory");
+    sampler_task(priv);
+}
+
 static uint8_t help_diag_cb(void *ctx)   { (void)ctx; return t3_sampler_diag_is_unlocked(); }
 static void    help_lock_cb(void *ctx)   { os_mutex_pend((OS_MUTEX *)ctx, 0); }
 static void    help_unlock_cb(void *ctx) { os_mutex_post((OS_MUTEX *)ctx); }
@@ -1482,10 +1629,12 @@ static void    help_unlock_cb(void *ctx) { os_mutex_post((OS_MUTEX *)ctx); }
 int t3_sampler_start(void)
 {
     memset(&s_snap, 0, sizeof(s_snap));
-    memset(&s_hfast, 0, sizeof(s_hfast));
-    memset(&s_hslow, 0, sizeof(s_hslow));
+    sampler_graphs_init();
     spin_lock_init(&s_time_lock);
+    spin_lock_init(&s_mem_lock);
     spin_lock_init(&s_evlog_lock);
+    t3_mem_probe_register(sampler_mem_probe_cb);
+    t3_stack_set_os_ops(&s_br35_stack_ops);
     t3_time_init(&s_time, t3_now_ms());
     t3_evlog_init(&s_evlog, evlog_lock_cb, evlog_unlock_cb, NULL);
     t3_vib_init(&s_vib);
@@ -1494,6 +1643,7 @@ int t3_sampler_start(void)
     s_evlog_ready = 1U;
     t3_sampler_log_event(T3_EVSEV_INFO, T3_EVSRC_SYS, "BOOT", 0, 0);
     os_mutex_create(&s_snap_mutex);
+    os_mutex_create(&s_graph_mutex);
     os_mutex_create(&s_cfg_mutex);
     os_mutex_create(&s_fs_mutex);
     os_mutex_create(&s_help_mutex);
@@ -1506,7 +1656,7 @@ int t3_sampler_start(void)
     s_acl_ready = 1U;
     (void)t3_help_init(help_diag_cb, help_lock_cb, help_unlock_cb, &s_help_mutex);
     os_sem_create(&s_sampler_sem, 0);
-    return task_create(sampler_task, NULL, "t3_sampler");
+    return task_create(sampler_task_entry, NULL, "t3_sampler");
 }
 
 void t3_sampler_fs_boot_init(void)
@@ -1514,9 +1664,41 @@ void t3_sampler_fs_boot_init(void)
     if (!s_fs_ready) return;
     os_mutex_pend(&s_fs_mutex, 0);
     (void)t3_fs_boot_mount(&s_fs);
+    t3_ota_remove_leftover(&s_fs);
     os_mutex_post(&s_fs_mutex);
     if (s_acl_ready && s_fs.mounted) {
         (void)t3_ble_acl_load(&s_ble_acl);
+    }
+    if (s_fs.mounted) {
+        t3_ui_cfg_t cfg;
+        os_mutex_pend(&s_fs_mutex, 0);
+        int rc = t3_ui_cfg_load(&s_fs, &cfg);
+        os_mutex_post(&s_fs_mutex);
+        if (rc == 0) {
+            (void)t3_ui_set_theme(cfg.theme, T3_UI_SRC_BOOT);
+            (void)t3_ui_set_home_layout(cfg.home, T3_UI_SRC_BOOT);
+            (void)t3_ui_set_units(cfg.units, T3_UI_SRC_BOOT);
+        }
+    }
+}
+
+static t3_ui_save_t s_ui_save;
+
+void t3_sampler_ui_cfg_changed(void)
+{
+    t3_ui_save_changed(&s_ui_save);
+}
+
+static void ui_cfg_save_tick(uint32_t now_ms)
+{
+    if (!t3_ui_save_due(&s_ui_save, now_ms)) return;
+    t3_ui_cfg_t cfg = { t3_ui_get_theme(), T3_HOME_DEFAULT, t3_ui_get_units() };
+    (void)t3_ui_get_home_layout(&cfg.home);
+    os_mutex_pend(&s_fs_mutex, 0);
+    int rc = t3_ui_cfg_save(&s_fs, &cfg);
+    os_mutex_post(&s_fs_mutex);
+    if (t3_ui_save_done(&s_ui_save, rc == 0, t3_now_ms())) {
+        t3_sampler_log_event(T3_EVSEV_WARN, T3_EVSRC_SYS, "CFG_UI_ERR", rc, (int32_t)s_ui_save.fails);
     }
 }
 
@@ -1548,6 +1730,7 @@ void t3_sampler_ble_acl_clear_local(void)
 void t3_sampler_fs_flush_tick(uint32_t now_ms)
 {
     if (!s_fs_ready || !s_fs.mounted) return;
+    ui_cfg_save_tick(now_ms);
     if (s_fs.meas_head == s_fs.meas_tail && s_fs.ev_head == s_fs.ev_tail) {
         return;
     }
@@ -1640,76 +1823,55 @@ uint8_t t3_sampler_is_time_synced(void)
     return synced;
 }
 
-static void copy_ring_seg(void *dst, const void *src, uint16_t cap,
-                          uint16_t start, uint16_t n, size_t elem_sz)
+void t3_sampler_query_graph(t3_graph_grp_t grp, uint32_t win_ms,
+                            const uint8_t *ch_list, uint8_t num_ch,
+                            graph_val_cache_t *cache)
 {
-    if (n == 0U) return;
-    uint16_t first = (uint16_t)(cap - start);
-    if (first > n) first = n;
-    memcpy(dst, (const uint8_t *)src + (size_t)start * elem_sz, (size_t)first * elem_sz);
-    if (n > first) {
-        memcpy((uint8_t *)dst + (size_t)first * elem_sz, src, (size_t)(n - first) * elem_sz);
+    if (!cache || cache->u8Held != 0U) return;
+    const graph_cascade_t *cas = &s_cas_pwr;
+    if (grp == T3_GRAPH_GRP_USB)      cas = &s_cas_usb;
+    else if (grp == T3_GRAPH_GRP_VIB) cas = &s_cas_vib;
+    else if (grp == T3_GRAPH_GRP_MIC) cas = &s_cas_mic;
+
+    /* Slice into 16-column chunks so s_graph_mutex hold stays <= 2 ms even at 500 Hz 12 s. */
+    uint16_t cols = cache->u16Cols;
+    for (uint16_t c0 = 0U; c0 < cols; c0 = (uint16_t)(c0 + 16U)) {
+        uint16_t cn = (uint16_t)((cols - c0 < 16U) ? (cols - c0) : 16U);
+        os_mutex_pend(&s_graph_mutex, 0);
+        vGraphCascadeQuerySlice(cas, win_ms, ch_list, num_ch, c0, cn, cache);
+        os_mutex_post(&s_graph_mutex);
     }
 }
 
-void t3_sampler_get_history_masked(t3_hist_snapshot_t *out, uint16_t window_s, uint16_t chan_mask)
+static int ops_trace_get_status(void *ctx, uint32_t *out_count, uint32_t *out_cap,
+                                uint16_t *out_rate_hz, uint32_t *out_span_ms)
 {
-    if (!out) return;
-    if (chan_mask == 0U) chan_mask = T3_HIST_CH_ALL;
-
-    os_mutex_pend(&s_snap_mutex, 0);
-    uint16_t n = 0;
-    if (window_s <= 15U) {
-        /* 5 Hz fast ring: 5s -> 25 pts, 15s -> 75 pts */
-        uint16_t want = (window_s <= 5U) ? 25U : T3_HIST_FAST_LEN;
-        uint16_t avail = s_hfast.count;
-        n = (avail < want) ? avail : want;
-        uint16_t start = (uint16_t)((s_hfast.head + T3_HIST_FAST_LEN - n) % T3_HIST_FAST_LEN);
-        if (chan_mask & T3_HIST_CH_V)    copy_ring_seg(out->v_mv,     s_hfast.v_mv,     T3_HIST_FAST_LEN, start, n, sizeof(int32_t));
-        if (chan_mask & T3_HIST_CH_I)    copy_ring_seg(out->i_ma,     s_hfast.i_ma,     T3_HIST_FAST_LEN, start, n, sizeof(int32_t));
-        if (chan_mask & T3_HIST_CH_P)    copy_ring_seg(out->p_mw,     s_hfast.p_mw,     T3_HIST_FAST_LEN, start, n, sizeof(int32_t));
-        if (chan_mask & T3_HIST_CH_DP)   copy_ring_seg(out->dp_mv,    s_hfast.dp_mv,    T3_HIST_FAST_LEN, start, n, sizeof(int16_t));
-        if (chan_mask & T3_HIST_CH_DM)   copy_ring_seg(out->dm_mv,    s_hfast.dm_mv,    T3_HIST_FAST_LEN, start, n, sizeof(int16_t));
-        if (chan_mask & T3_HIST_CH_TEMP) copy_ring_seg(out->temp_dc,  s_hfast.temp_dc,  T3_HIST_FAST_LEN, start, n, sizeof(int16_t));
-        if (chan_mask & T3_HIST_CH_VIB) {
-            copy_ring_seg(out->vib_rms,  s_hfast.vib_rms,  T3_HIST_FAST_LEN, start, n, sizeof(uint16_t));
-            copy_ring_seg(out->vib_peak, s_hfast.vib_peak, T3_HIST_FAST_LEN, start, n, sizeof(uint16_t));
-        }
-        if (chan_mask & T3_HIST_CH_MIC)  copy_ring_seg(out->mic_db,   s_hfast.mic_db,   T3_HIST_FAST_LEN, start, n, sizeof(uint16_t));
-    } else {
-        /* 1 Hz slow ring: 60s -> 60 pts, 300s -> 300 pts */
-        uint16_t want = (window_s <= 60U) ? 60U : T3_HIST_SLOW_LEN;
-        uint16_t avail = s_hslow.count;
-        n = (avail < want) ? avail : want;
-        uint16_t start = (uint16_t)((s_hslow.head + T3_HIST_SLOW_LEN - n) % T3_HIST_SLOW_LEN);
-        if (chan_mask & T3_HIST_CH_V)    copy_ring_seg(out->v_mv,     s_hslow.v_mv,     T3_HIST_SLOW_LEN, start, n, sizeof(int32_t));
-        if (chan_mask & T3_HIST_CH_I)    copy_ring_seg(out->i_ma,     s_hslow.i_ma,     T3_HIST_SLOW_LEN, start, n, sizeof(int32_t));
-        if (chan_mask & T3_HIST_CH_P)    copy_ring_seg(out->p_mw,     s_hslow.p_mw,     T3_HIST_SLOW_LEN, start, n, sizeof(int32_t));
-        if (chan_mask & T3_HIST_CH_DP)   copy_ring_seg(out->dp_mv,    s_hslow.dp_mv,    T3_HIST_SLOW_LEN, start, n, sizeof(int16_t));
-        if (chan_mask & T3_HIST_CH_DM)   copy_ring_seg(out->dm_mv,    s_hslow.dm_mv,    T3_HIST_SLOW_LEN, start, n, sizeof(int16_t));
-        if (chan_mask & T3_HIST_CH_TEMP) copy_ring_seg(out->temp_dc,  s_hslow.temp_dc,  T3_HIST_SLOW_LEN, start, n, sizeof(int16_t));
-        if (chan_mask & T3_HIST_CH_VIB) {
-            copy_ring_seg(out->vib_rms,  s_hslow.vib_rms,  T3_HIST_SLOW_LEN, start, n, sizeof(uint16_t));
-            copy_ring_seg(out->vib_peak, s_hslow.vib_peak, T3_HIST_SLOW_LEN, start, n, sizeof(uint16_t));
-        }
-        if (chan_mask & T3_HIST_CH_MIC)  copy_ring_seg(out->mic_db,   s_hslow.mic_db,   T3_HIST_SLOW_LEN, start, n, sizeof(uint16_t));
-    }
-    out->count = n;
-    os_mutex_post(&s_snap_mutex);
-
-    if (chan_mask & T3_HIST_CH_V)    calc_stat_i32(out->v_mv, n, &out->v_stat);
-    if (chan_mask & T3_HIST_CH_I)    calc_stat_i32(out->i_ma, n, &out->i_stat);
-    if (chan_mask & T3_HIST_CH_P)    calc_stat_i32(out->p_mw, n, &out->p_stat);
-    if (chan_mask & T3_HIST_CH_DP)   calc_stat_i16(out->dp_mv, n, &out->dp_stat);
-    if (chan_mask & T3_HIST_CH_DM)   calc_stat_i16(out->dm_mv, n, &out->dm_stat);
-    if (chan_mask & T3_HIST_CH_TEMP) t3_calc_temp_stat_i16(out->temp_dc, n, &out->temp_stat, &out->temp_stat_valid);
-    else                             out->temp_stat_valid = 0U;
-    if (chan_mask & T3_HIST_CH_VIB)  calc_stat_u16(out->vib_peak, n, &out->vib_peak_stat);
+    (void)ctx;
+    os_mutex_pend(&s_graph_mutex, 0);
+    uint32_t cnt  = s_cas_pwr.u32T1Count;
+    uint32_t cap  = s_cas_pwr.sCfg.u32T1Cap;
+    uint16_t rate = s_cas_pwr.u16ActiveRate_hz;
+    os_mutex_post(&s_graph_mutex);
+    if (out_count)   *out_count   = cnt;
+    if (out_cap)     *out_cap     = cap;
+    if (out_rate_hz) *out_rate_hz = rate;
+    if (out_span_ms) *out_span_ms = (rate > 0U) ? ((cnt * 1000U) / (uint32_t)rate) : 0U;
+    return 0;
 }
 
-void t3_sampler_get_history(t3_hist_snapshot_t *out, uint16_t window_s)
+static int ops_trace_read_raw(void *ctx, uint32_t oldest_idx,
+                              int32_t *out_v_mv, int32_t *out_i_ma)
 {
-    t3_sampler_get_history_masked(out, window_s, T3_HIST_CH_ALL);
+    (void)ctx;
+    int32_t vals[graphCASCADE_MAX_CH];
+    uint8_t mask = 0U;
+    os_mutex_pend(&s_graph_mutex, 0);
+    bool ok = bGraphCascadeReadRaw(&s_cas_pwr, oldest_idx, vals, &mask);
+    os_mutex_post(&s_graph_mutex);
+    if (!ok) return -1;
+    if (out_v_mv) *out_v_mv = vals[0];
+    if (out_i_ma) *out_i_ma = vals[1];
+    return 0;
 }
 
 int t3_sampler_get_ripple_wave(uint16_t out256[256], uint32_t *vpp_uv, uint32_t *freq_hz)
@@ -1800,6 +1962,9 @@ static void sampler_diag_restore_side_effects(void)
     }
 }
 
+static volatile uint8_t s_ota_vfy_run = 0U;
+static void ota_verify_task_kill(void);
+
 void t3_sampler_reset_defaults(void)
 {
     s_req_reset_acc = 1;
@@ -1808,6 +1973,9 @@ void t3_sampler_reset_defaults(void)
     t3_audio_cap_hard_abort();
     t3_ui_disarm_rec_reason((uint8_t)T3_REC_ARM_REASON_RST);
     t3_ui_disarm_ota();
+    s_ota.cancel = 1U;
+    while (s_ota_vfy_run) os_time_dly(1);
+    ota_verify_task_kill();
     os_mutex_pend(&s_ota_mutex, 0);
     (void)t3_ota_abort(&s_ota);
     os_mutex_post(&s_ota_mutex);
@@ -2073,6 +2241,7 @@ int t3_sampler_set_remote_lock(uint8_t locked, uint8_t src)
 void t3_sampler_on_ble_disconnect(void)
 {
     /* Fast, non-blocking path called from btstack disconnect callback (no mutex) */
+    s_ota.cancel = 1U; /* unblock any running SYST:OTA:VERify? within <= 20 ms */
     if (s_rem_locked) {
         s_rem_locked = 0U;
         t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "REM_LOCK",
@@ -2254,7 +2423,7 @@ static int ops_curr_rev_set(void *ctx, uint8_t mode)
     uint8_t old_rev = i_reverse_locked();
     s_trim_cal.i_rev_mode = mode;
     uint8_t rev = i_reverse_locked();
-    if (rev != old_rev) flip_current_locked();
+    direction_sync_locked(old_rev);
     s_cal_ram_mask      |= (uint8_t)T3_NVCAL_MASK_TRIM;
     s_cal_trim_ts        = now_ep;
     os_mutex_post(&s_snap_mutex);
@@ -2558,6 +2727,29 @@ static int ops_get_home_layout(void *ctx, uint8_t *layout)
 {
     (void)ctx;
     return t3_ui_get_home_layout(layout);
+}
+
+static int ops_set_theme(void *ctx, uint8_t theme)
+{
+    (void)ctx;
+    return t3_ui_set_theme(theme, 0U);
+}
+static int ops_get_theme(void *ctx, uint8_t *theme)
+{
+    (void)ctx;
+    *theme = t3_ui_get_theme();
+    return 0;
+}
+static int ops_set_units(void *ctx, uint8_t on)
+{
+    (void)ctx;
+    return t3_ui_set_units(on, 0U);
+}
+static int ops_get_units(void *ctx, uint8_t *on)
+{
+    (void)ctx;
+    *on = t3_ui_get_units();
+    return 0;
 }
 
 static int ops_time_set_date(void *ctx, int32_t y, int32_t mo, int32_t d)
@@ -3529,6 +3721,9 @@ static int ops_diag_get_mem(void *ctx, char *buf, size_t cap)
     mc.heap_total_b = (uint32_t)memory_get_size(P_MEMORY_TOTAL);
     mc.heap_used_b  = (uint32_t)memory_get_size(P_MEMORY_USED);
     mc.heap_free_b  = (uint32_t)memory_get_size(P_MEMORY_UNUSED);
+    uint32_t pf = 0U, pm = 0U;
+    sampler_read_port_heap(&pf, &pm);
+    sampler_mem_record(mc.heap_free_b, pf, pm, 0U);
 
     os_mutex_pend(&s_snap_mutex, 0);
     s_snap.heap_total_b = mc.heap_total_b;
@@ -3537,9 +3732,14 @@ static int ops_diag_get_mem(void *ctx, char *buf, size_t cap)
     mc.min_free_sampled = s_snap.heap_min_free_sampled;
     os_mutex_post(&s_snap_mutex);
 
-    mc.sampler_b = (uint32_t)(sizeof(s_snap_mutex) + sizeof(s_snap) + sizeof(s_time) +
-                              sizeof(s_vib) + sizeof(s_mic) +
-                              sizeof(s_hfast) + sizeof(s_hslow) + sizeof(s_ripple_buf) +
+    mc.sampler_b = (uint32_t)(sizeof(s_snap_mutex) + sizeof(s_graph_mutex) + sizeof(s_snap) +
+                              sizeof(s_time) + sizeof(s_vib) + sizeof(s_mic) +
+                              sizeof(s_cas_pwr) + sizeof(s_cas_usb) + sizeof(s_cas_vib) + sizeof(s_cas_mic) +
+                              sizeof(s_pwr_t1) + sizeof(s_pwr_e30) + sizeof(s_pwr_e60) + sizeof(s_pwr_e240) +
+                              sizeof(s_usb_t1) + sizeof(s_usb_e60) + sizeof(s_usb_e240) +
+                              sizeof(s_vib_e12) + sizeof(s_vib_e60) + sizeof(s_vib_e240) +
+                              sizeof(s_mic_t1) + sizeof(s_mic_e60) + sizeof(s_mic_e240) +
+                              sizeof(s_ripple_buf) +
                               sizeof(s_i2c_stress) + sizeof(s_acc_cal) + sizeof(s_ripp_cal) +
                               sizeof(s_trim_cal) + sizeof(s_oem_cal) + sizeof(s_nvcal) +
                               sizeof(s_fs_mutex) + sizeof(s_fs)) +
@@ -3552,6 +3752,37 @@ static int ops_diag_get_mem(void *ctx, char *buf, size_t cap)
     mc.stacks_b  = 16384U;
 
     return (t3_mem_format_diag(&mc, buf, cap) >= 0) ? 0 : -200;
+}
+
+static int ops_diag_get_mem_peak(void *ctx, char *buf, size_t cap)
+{
+    (void)ctx;
+    uint32_t hf = (uint32_t)memory_get_size(P_MEMORY_UNUSED);
+    uint32_t pf = 0U, pm = 0U;
+    sampler_read_port_heap(&pf, &pm);
+    uint32_t ht = (uint32_t)memory_get_size(P_MEMORY_TOTAL);
+    sampler_mem_record(hf, pf, pm, 0U);
+
+    t3_mem_peak_t pk;
+    memset(&pk, 0, sizeof(pk));
+    pk.free_b      = hf;
+    pk.total_b     = ht;
+    pk.port_free_b = pf;
+    pk.port_min_b  = pm;
+    spin_lock(&s_mem_lock);
+    pk.floor_b = s_heap_boot_floor;
+    pk.probes  = s_heap_probes;
+    spin_unlock(&s_mem_lock);
+
+    return (t3_mem_format_peak(&pk, buf, cap) >= 0) ? 0 : -200;
+}
+
+static int ops_diag_get_stack(void *ctx, char *buf, size_t cap)
+{
+    (void)ctx;
+    t3_stack_stat_t stats[T3_TASK_COUNT];
+    t3_stack_scan_all(stats);
+    return (t3_stack_format_all(stats, buf, cap) >= 0) ? 0 : -200;
 }
 
 static int ops_diag_log_burst(void *ctx, uint32_t count)
@@ -3980,6 +4211,12 @@ static int ota_bsp_res_prog(void *ctx, uint32_t abs_addr, const uint8_t *buf, ui
 static int ota_bsp_enter_commit(void *ctx, const t3_ota_commit_plan_t *plan)
 {
     (void)ctx;
+    t3_mem_probe();
+    spin_lock(&s_mem_lock);
+    uint32_t fl = s_heap_boot_floor;
+    uint32_t pm = s_heap_port_min;
+    spin_unlock(&s_mem_lock);
+    t3_bsp_ota_set_precommit_heap(fl, pm);
     return t3_bsp_ota_commit_enter(plan);
 }
 
@@ -4034,12 +4271,90 @@ static void ota_ensure_init(void)
     }
 }
 
+/* Verify takes seconds of computing, so it runs in its own low-priority task ("t3_ota") below
+ * t3_ui so the screen, touch, and Bluetooth stay responsive. Only t3_scpi starts/kills it; killed
+ * before COMMit and on ABORt/*RST so 0 B of t3_ota stack/TCB remains during RAM0-tight commit. */
+static volatile uint8_t     s_ota_task_idle = 1U;
+static uint8_t              s_ota_sem_ok    = 0U;
+static uint8_t              s_ota_task_ok   = 0U;
+static OS_SEM               s_ota_vfy_sem;
+static int                  s_ota_vfy_rc;
+static t3_ota_verify_info_t s_ota_vfy_info;
+static char                 s_ota_vfy_detail[64];
+
+static void ota_verify_job(void)
+{
+    os_mutex_pend(&s_ota_mutex, 0);
+    memset(&s_ota_vfy_info, 0, sizeof(s_ota_vfy_info));
+    s_ota_vfy_detail[0] = '\0';
+    uint8_t was_cancel = s_ota.cancel;
+    if (was_cancel) {
+        snprintf(s_ota_vfy_detail, sizeof(s_ota_vfy_detail), "cancelled");
+        s_ota_vfy_rc = -1;
+    } else {
+        s_ota_vfy_rc = t3_ota_verify(&s_ota, &s_ota_vfy_info, s_ota_vfy_detail, sizeof(s_ota_vfy_detail));
+        was_cancel = s_ota.cancel;
+    }
+    int rc = s_ota_vfy_rc;
+    s_ota_vfy_run = 0U; /* MUST clear inside s_ota_mutex before preempting to t3_scpi! */
+    os_mutex_post(&s_ota_mutex);
+    if (rc != 0 && !was_cancel) {
+        t3_sampler_log_event(T3_EVSEV_WARN, T3_EVSRC_SYS, "OTA_ERR", 1, (int32_t)rc);
+    }
+}
+
+static void ota_verify_task(void *priv)
+{
+    (void)priv;
+    for (;;) {
+        s_ota_task_idle = 1U;
+        os_sem_pend(&s_ota_vfy_sem, 0);
+        ota_verify_job();
+    }
+}
+
+static void ota_verify_task_kill(void)
+{
+    if (!s_ota_task_ok) return;
+    while (s_ota_vfy_run || !s_ota_task_idle) {
+        os_time_dly(1);
+    }
+    os_time_dly(1); /* let t3_ota park cleanly on os_sem_pend() with zero locks held */
+    if (task_kill("t3_ota") == 0) {
+        s_ota_task_ok = 0U;
+    }
+}
+
+static void ota_verify_start(void)
+{
+    if (s_ota_vfy_run) return; /* caller gets the result of the running one */
+    ota_ensure_init();
+    s_ota.cancel  = 0U;
+    s_ota_vfy_run = 1U;
+    if (!s_ota_sem_ok) {
+        os_sem_create(&s_ota_vfy_sem, 0);
+        s_ota_sem_ok = 1U;
+    }
+    if (!s_ota_task_ok) {
+        os_sem_set(&s_ota_vfy_sem, 0);
+        s_ota_task_idle = 1U;
+        s_ota_task_ok = (task_create(ota_verify_task, NULL, "t3_ota") == 0) ? 1U : 0U;
+    }
+    if (s_ota_task_ok) {
+        s_ota_task_idle = 0U;
+        os_sem_post(&s_ota_vfy_sem);
+    } else {
+        ota_verify_job(); /* fallback when RAM0 is too low for task stack */
+    }
+}
+
 static int ops_ota_begin(void *ctx, uint32_t total_len, uint32_t file_crc32, uint8_t clear_logs)
 {
     (void)ctx;
     if (!t3_sampler_diag_is_unlocked() && !t3_ui_is_ota_armed(NULL)) {
         return -221;
     }
+    if (s_ota_vfy_run) return -200;
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();
     int rc = t3_ota_begin(&s_ota, total_len, file_crc32, clear_logs);
@@ -4050,6 +4365,7 @@ static int ops_ota_begin(void *ctx, uint32_t total_len, uint32_t file_crc32, uin
 static int ops_ota_data(void *ctx, uint32_t offset, const char *b64_str, size_t b64_len)
 {
     (void)ctx;
+    if (s_ota_vfy_run) return -200;
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();
     int seq_mm = 0;
@@ -4061,6 +4377,7 @@ static int ops_ota_data(void *ctx, uint32_t offset, const char *b64_str, size_t 
 static int ops_ota_pos(void *ctx, char *buf, size_t cap)
 {
     (void)ctx;
+    if (s_ota_vfy_run) return t3_ota_pos(&s_ota, buf, cap);
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();
     int rc = t3_ota_pos(&s_ota, buf, cap);
@@ -4071,14 +4388,11 @@ static int ops_ota_pos(void *ctx, char *buf, size_t cap)
 static int ops_ota_verify(void *ctx, char *buf, size_t cap)
 {
     (void)ctx;
-    os_mutex_pend(&s_ota_mutex, 0);
-    ota_ensure_init();
-    t3_ota_verify_info_t info;
-    char detail[64];
-    memset(&info, 0, sizeof(info));
-    detail[0] = '\0';
-    int rc = t3_ota_verify(&s_ota, &info, detail, sizeof(detail));
-    os_mutex_post(&s_ota_mutex);
+    ota_verify_start();
+    while (s_ota_vfy_run) os_time_dly(2);
+    const t3_ota_verify_info_t info = s_ota_vfy_info;
+    const char *detail = s_ota_vfy_detail;
+    int rc = s_ota_vfy_rc;
     if (rc == 0) {
         snprintf(buf, cap, "1,%lu,0x%08X,0x%04X,%lu,\"%s\"",
                  (unsigned long)info.app_len,
@@ -4095,6 +4409,8 @@ static int ops_ota_verify(void *ctx, char *buf, size_t cap)
 static int ops_ota_commit(void *ctx)
 {
     (void)ctx;
+    if (s_ota_vfy_run) return -200;
+    ota_verify_task_kill();
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();
     int rc = t3_ota_commit(&s_ota);
@@ -4106,6 +4422,9 @@ static int ops_ota_abort(void *ctx)
 {
     (void)ctx;
     t3_ui_disarm_ota();
+    s_ota.cancel = 1U;
+    while (s_ota_vfy_run) os_time_dly(1);
+    ota_verify_task_kill();
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();
     int rc = t3_ota_abort(&s_ota);
@@ -4117,6 +4436,7 @@ static int ops_ota_status(void *ctx, char *buf, size_t cap)
 {
     (void)ctx;
     uint8_t armed = (t3_sampler_diag_is_unlocked() || t3_ui_is_ota_armed(NULL)) ? 1U : 0U;
+    if (s_ota_vfy_run) return t3_ota_status(&s_ota, armed, buf, cap);
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();
     int rc = t3_ota_status(&s_ota, armed, buf, cap);
@@ -4311,6 +4631,8 @@ static const t3_meas_ops_t s_sampler_ops = {
     .diag_i2c_get_stats   = ops_diag_i2c_get_stats,
     .diag_i2c_reset_stats = ops_diag_i2c_reset_stats,
     .diag_get_mem         = ops_diag_get_mem,
+    .diag_get_mem_peak    = ops_diag_get_mem_peak,
+    .diag_get_stack       = ops_diag_get_stack,
     .diag_log_burst       = ops_diag_log_burst,
     .diag_vib_hold        = ops_diag_vib_hold,
     .diag_vib_motor       = ops_diag_vib_motor,
@@ -4329,6 +4651,10 @@ static const t3_meas_ops_t s_sampler_ops = {
     .diag_lcd_probe       = ops_diag_lcd_probe,
     .set_home_layout      = ops_set_home_layout,
     .get_home_layout      = ops_get_home_layout,
+    .set_theme            = ops_set_theme,
+    .get_theme            = ops_get_theme,
+    .set_units            = ops_set_units,
+    .get_units            = ops_get_units,
     .fs_get_status        = ops_fs_get_status,
     .fs_catalog           = ops_fs_catalog,
     .fs_read_hex          = ops_fs_read_hex,
@@ -4366,6 +4692,8 @@ static const t3_meas_ops_t s_sampler_ops = {
     .ble_acl_add          = ops_ble_acl_add,
     .ble_acl_set_state    = ops_ble_acl_set_state,
     .ble_acl_clear        = ops_ble_acl_clear,
+    .trace_get_status     = ops_trace_get_status,
+    .trace_read_raw       = ops_trace_read_raw,
 };
 
 const t3_meas_ops_t *t3_sampler_get_meas_ops(void)

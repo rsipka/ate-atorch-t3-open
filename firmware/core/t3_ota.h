@@ -53,7 +53,7 @@ extern "C" {
 #define T3_OTA_SCRAMBLE_KEY     0x8D07U
 
 #define T3_OTA_STAGE_DIR        "/ota"
-#define T3_OTA_STAGE_PATH       "/ota/stage.bin"
+#define T3_OTA_STAGE_PATH       T3_FS_OTA_STAGE_PATH
 #define T3_OTA_MAX_EXTENTS      184U
 #define T3_OTA_LZMA_DICT_MAX    32768U
 #define T3_OTA_LZMA_PROBS_MAX   (1846U + (768U << 3)) /* lc+lp <= 3 -> 7,990 uint16_t (15,980 B) */
@@ -159,6 +159,7 @@ typedef struct {
     uint32_t             extent_cnt;
     t3_ota_extent_t      extents[T3_OTA_MAX_EXTENTS];
     char                 last_detail[64];
+    volatile uint8_t     cancel; /* set by another task: end a running verify soon */
 } t3_ota_t;
 
 void t3_ota_init(t3_ota_t *ota, t3_fs_engine_t *fs, const t3_ota_ops_t *ops, void *ops_ctx);
@@ -169,6 +170,8 @@ int  t3_ota_pos(const t3_ota_t *ota, char *buf, size_t cap);
 int  t3_ota_verify(t3_ota_t *ota, t3_ota_verify_info_t *out_info, char *detail, size_t dcap);
 int  t3_ota_commit(t3_ota_t *ota);
 int  t3_ota_abort(t3_ota_t *ota);
+/* At start-up: delete the package that an installed or interrupted update left behind. */
+void t3_ota_remove_leftover(t3_fs_engine_t *fs);
 int  t3_ota_status(const t3_ota_t *ota, uint8_t armed, char *buf, size_t cap);
 
 /* Pure-C99 AT(.data_code) RAM commit core (zero XIP references on target). */

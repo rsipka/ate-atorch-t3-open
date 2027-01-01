@@ -12,6 +12,7 @@
 #include "t3_evlog.h"
 #include "t3_mem_diag.h"
 #include "t3_fs.h"
+#include "t3_ui_style.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -235,6 +236,18 @@ static int fn_syst_diag_mem_q(scpi_t *x, const scpi_val_t *v, int n)
     }
     vScpiReply(x, "%s", buf);
     return 0;
+}
+
+static int fn_syst_diag_mem_peak_q(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)v; (void)n;
+    return scpi_reply_str_op_strict(x, SCPI_OP(diag_get_mem_peak), 192U);
+}
+
+static int fn_syst_diag_stack_q(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)v; (void)n;
+    return scpi_reply_str_op_strict(x, SCPI_OP(diag_get_stack), 160U);
 }
 
 static int fn_syst_ble_state_q(scpi_t *x, const scpi_val_t *v, int n)
@@ -590,16 +603,21 @@ static int fn_disp_rot_q(scpi_t *x, const scpi_val_t *v, int n)
 }
 
 static int str_eq_ci_any(const char *a, const char *b);
+static int parse_on_off(const char *s, uint8_t *out_en);
 
 static int parse_home_layout(const char *s, uint8_t *out_layout)
 {
     if (!s || !out_layout) return -1;
     if (strcmp(s, "1") == 0 || str_eq_ci_any(s, "HERO")) {
-        *out_layout = 1U;
+        *out_layout = T3_HOME_HERO;
         return 0;
     }
     if (strcmp(s, "0") == 0 || str_eq_ci_any(s, "MINM") || str_eq_ci_any(s, "MINMAX")) {
-        *out_layout = 0U;
+        *out_layout = T3_HOME_MINMAX;
+        return 0;
+    }
+    if (strcmp(s, "2") == 0 || str_eq_ci_any(s, "BIG")) {
+        *out_layout = T3_HOME_BIG;
         return 0;
     }
     return -1;
@@ -627,7 +645,64 @@ static int fn_disp_home_q(scpi_t *x, const scpi_val_t *v, int n)
         s_ops->get_home_layout(s_ops_ctx, &layout) != 0) {
         return -200;
     }
-    vScpiReply(x, "%s", layout ? "HERO" : "MINMAX");
+    vScpiReply(x, "%s", (layout == T3_HOME_BIG) ? "BIG" : (layout == T3_HOME_HERO) ? "HERO" : "MINMAX");
+    return 0;
+}
+
+static int fn_disp_theme(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)x; (void)n;
+    uint8_t theme = 0U;
+    if (t3_theme_parse(v[0].s, &theme) != 0) {
+        return -224;
+    }
+    return (SCPI_OP(set_theme) && s_ops->set_theme(s_ops_ctx, theme) == 0) ? 0 : -200;
+}
+
+static int fn_disp_theme_q(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)v; (void)n;
+    uint8_t theme = 0U;
+    if (!SCPI_OP(get_theme) || s_ops->get_theme(s_ops_ctx, &theme) != 0) {
+        return -200;
+    }
+    vScpiReply(x, "%s", t3_theme_name(theme));
+    return 0;
+}
+
+static int fn_disp_theme_cat_q(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)v; (void)n;
+    char buf[96];
+    size_t len = 0U;
+    for (uint8_t t = 0U; t < T3_THEME_COUNT; t++) {
+        int w = snprintf(buf + len, sizeof(buf) - len, "%s%s", t ? "," : "", t3_theme_name(t));
+        if (w < 0 || (size_t)w >= sizeof(buf) - len) {
+            return -200;
+        }
+        len += (size_t)w;
+    }
+    vScpiReply(x, "%s", buf);
+    return 0;
+}
+
+static int fn_disp_units(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)x; (void)n;
+    uint8_t on = 0U;
+    int err = parse_on_off(v[0].s, &on);
+    if (err != 0) return err;
+    return (SCPI_OP(set_units) && s_ops->set_units(s_ops_ctx, on) == 0) ? 0 : -200;
+}
+
+static int fn_disp_units_q(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)v; (void)n;
+    uint8_t on = 0U;
+    if (!SCPI_OP(get_units) || s_ops->get_units(s_ops_ctx, &on) != 0) {
+        return -200;
+    }
+    vScpiReply(x, "%u", (unsigned)on);
     return 0;
 }
 
@@ -663,7 +738,6 @@ static int fn_disp_text_clr(scpi_t *x, const scpi_val_t *v, int n)
 }
 
 /* P2b / D10: Runtime diagnostics unlock & serial debug log level */
-static int parse_on_off(const char *s, uint8_t *out_en);
 
 static int str_eq_ci_any(const char *a, const char *b)
 {
@@ -2161,7 +2235,7 @@ static int fn_diag_ota_last_q(scpi_t *x, const scpi_val_t *v, int n)
 static int fn_diag_crash_q(scpi_t *x, const scpi_val_t *v, int n)
 {
     (void)v; (void)n;
-    return scpi_reply_str_op_strict(x, SCPI_OP(diag_crash_status), 192U);
+    return scpi_reply_str_op_strict(x, SCPI_OP(diag_crash_status), 224U);
 }
 
 static int fn_diag_crash_clear(scpi_t *x, const scpi_val_t *v, int n)
@@ -2396,6 +2470,66 @@ static const scpi_par_t pDlogRead[] = {
     { "count",     scpiT_INT, 0, NULL, 0, 0, 0, NULL },
 };
 
+static const scpi_par_t pTraceData[] = {
+    { "start", scpiT_INT, scpiPF_OPT, NULL, 0, 0, 0, NULL },
+    { "count", scpiT_INT, scpiPF_OPT, NULL, 0, 0, 0, NULL },
+};
+
+static int fn_trace_stat_q(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)v; (void)n;
+    if (!s_ops || !s_ops->trace_get_status) return -200;
+    uint32_t cnt = 0U, cap = 0U, span_ms = 0U;
+    uint16_t rate_hz = 0U;
+    int rc = s_ops->trace_get_status(s_ops_ctx, &cnt, &cap, &rate_hz, &span_ms);
+    if (rc != 0) return rc;
+    vScpiReply(x, "%lu,%lu,%u,%lu",
+               (unsigned long)cnt, (unsigned long)cap,
+               (unsigned)rate_hz, (unsigned long)span_ms);
+    return 0;
+}
+
+static int fn_trace_data_q(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)n;
+    if (!s_ops || !s_ops->trace_get_status || !s_ops->trace_read_raw) return -200;
+    int32_t start = bScpiGiven(x, 0) ? v[0].i : 0;
+    int32_t want  = bScpiGiven(x, 1) ? v[1].i : 12;
+    if (start < 0 || want < 1 || want > 12) return -222;
+
+    uint32_t total = 0U, cap = 0U, span_ms = 0U;
+    uint16_t rate_hz = 0U;
+    int rc = s_ops->trace_get_status(s_ops_ctx, &total, &cap, &rate_hz, &span_ms);
+    if (rc != 0) return rc;
+
+    if ((uint32_t)start >= total) {
+        vScpiReply(x, "0,%lu", (unsigned long)total);
+        return 0;
+    }
+
+    char pairs[224];
+    size_t pos = 0U;
+    pairs[0] = '\0';
+    uint32_t ret_n = 0U;
+    for (int32_t i = 0; i < want && ((uint32_t)start + (uint32_t)i) < total; i++) {
+        int32_t v_mv = 0, i_ma = 0;
+        if (s_ops->trace_read_raw(s_ops_ctx, (uint32_t)start + (uint32_t)i, &v_mv, &i_ma) != 0) {
+            break;
+        }
+        char item[32];
+        int iw = snprintf(item, sizeof(item), ";%ld,%ld", (long)v_mv, (long)i_ma);
+        if (iw <= 0 || pos + (size_t)iw >= 216U) {
+            break;
+        }
+        memcpy(pairs + pos, item, (size_t)iw);
+        pos += (size_t)iw;
+        pairs[pos] = '\0';
+        ret_n++;
+    }
+    vScpiReply(x, "%lu,%lu%s", (unsigned long)ret_n, (unsigned long)total, pairs);
+    return 0;
+}
+
 static const scpi_par_t pSystHelp[] = {
     { "topic",      scpiT_STR, scpiPF_OPT, NULL, 0, 0, 0, NULL },
     { "start_line", scpiT_INT, scpiPF_OPT, NULL, 0, 0, 0, NULL },
@@ -2440,6 +2574,8 @@ static const scpi_cmd_t s_t3_cmds[] = {
     { "SYSTem:DIAGnostic[:STATe]",     0, pOnOff,     1, fn_syst_diag_state, NULL, 0, fn_syst_diag_state_q, "unlock/lock disruptive DIAG:* commands (ON|OFF|1|0; clears on *RST)" },
     { "SYSTem:DIAGnostic:LOOP",        0, NULL, 0, NULL,            NULL, 0, fn_syst_diag_loop_q,  "worst-case sampler loop duration in ms" },
     { "SYSTem:DIAGnostic:MEMory",      0, NULL, 0, NULL,            NULL, 0, fn_syst_diag_mem_q,   "heap free, 1 Hz min_free_sampled, heap total (bytes)" },
+    { "SYSTem:DIAGnostic:MEMory:PEAK", 0, NULL, 0, NULL,            NULL, 0, fn_syst_diag_mem_peak_q, "boot-lifetime peak heap & allocator floor (bytes)" },
+    { "SYSTem:DIAGnostic:STACk",       0, NULL, 0, NULL,            NULL, 0, fn_syst_diag_stack_q, "per-task BR35 MMU-safe stack HWM: used/free/size/sat (bytes)" },
     { "SYSTem:DEBug:LEVel",            0, pMicStr,    1, fn_syst_dbg_level,  NULL, 0, fn_syst_dbg_level_q,  "serial debug log level 0..3|OFF|ERR|INFO|VERB (resets to 0 on *RST)" },
     { "SYSTem:LOCK[:STATe]",           0, pOnOff,     1, fn_syst_lock_state, NULL, 0, fn_syst_lock_state_q, "local touch lockout ON|OFF|1|0 (? returns effective lock incl. busy ops)" },
     { "SYSTem:LOCK:REASon",            0, NULL,       0, NULL,               NULL, 0, fn_syst_lock_reason_q,"NONE or active lock reasons: REMOTE,I2C_STRESS,AUD_CAP,AUD_BENCH" },
@@ -2469,7 +2605,10 @@ static const scpi_cmd_t s_t3_cmds[] = {
     { "MEASure:ALTitude",              0, NULL, 0, NULL,            NULL, 0, fn_meas_alt_q,        "barometric altitude in m" },
     { "SENSe:PRESsure:ZERO",           0, NULL, 0, fn_sens_pres_zero, NULL, 0, NULL,             "set sea-level ref to current pressure (0 m)" },
     { "DISPlay:ROTation",              0, pRotMode,  1, fn_disp_rot,      NULL, 0, fn_disp_rot_q,        "screen rotation AUTO|0|90|180|270" },
-    { "DISPlay:HOME[:LAYout]",         0, pRotMode,  1, fn_disp_home,     NULL, 0, fn_disp_home_q,       "HOME layout HERO|MINMax|1|0; ? -> HERO|MINMAX" },
+    { "DISPlay:HOME[:LAYout]",         0, pRotMode,  1, fn_disp_home,     NULL, 0, fn_disp_home_q,       "HOME layout HERO|MINMax|BIG or 1|0|2 (saved to flash); ? -> name" },
+    { "DISPlay:THEMe",                 0, pRotMode,  1, fn_disp_theme,    NULL, 0, fn_disp_theme_q,      "colour theme by name or number (saved to flash); ? -> name" },
+    { "DISPlay:THEMe:CATalog",         0, NULL,      0, NULL,             NULL, 0, fn_disp_theme_cat_q,  "list of colour themes" },
+    { "DISPlay:UNITs",                 0, pOnOff,    1, fn_disp_units,    NULL, 0, fn_disp_units_q,      "V / A / W letters on HOME ON|OFF|1|0 (saved to flash)" },
     { "DISPlay:TEXT[:DATA]",           0, pDispText, 3, fn_disp_text,     NULL, 0, fn_disp_text_q,       "operator popup: text[,sec[,vib_ms]]; ? -> ACTIVE,REM_S,ACK" },
     { "DISPlay:TEXT:CLEar",            0, NULL,      0, fn_disp_text_clr, NULL, 0, NULL,                 "close active operator popup without setting ACK" },
     { "SENSe:CHARge",                  0, NULL, 0, NULL,            NULL, 0, fn_sens_charge_q,     "active bank charge in Ah" },
@@ -2543,6 +2682,8 @@ static const scpi_cmd_t s_t3_cmds[] = {
     { "DATA:LOG:CLEar",                0, NULL,      0, fn_dlog_clear,     NULL, 0, NULL,                "remove /log/meas.{bin,old} and /log/events.{csv,old} (-221 while active)" },
     { "DATA:LOG:STATus",               0, NULL,      0, NULL,              NULL, 0, fn_dlog_stat_q,      "logger status: ACTIVE,INT_MS,MODE,RECS,BYTES,DROPS,EVENTS" },
     { "DATA:LOG:READ",                 0, NULL,      0, NULL,              pDlogRead, 2, fn_dlog_read_q, "read 1..3 logged records: ret_n,total[;idx,ts_ms,syn,V,A,W,C]" },
+    { "TRACe:STATus",                  0, NULL,      0, NULL,              NULL, 0, fn_trace_stat_q,      "raw Tier-1 trace status: count,cap,rate_hz,span_ms" },
+    { "TRACe:DATA",                    0, NULL,      0, NULL,              pTraceData, 2, fn_trace_data_q,"read 1..12 raw Tier-1 samples: ret_n,total[;v_mv,i_ma]..." },
     { "FETCh",                         0, NULL, 0, NULL,            NULL, 0, fn_fetch_q,           "CSV: V,A,W,Ah,Wh,D+,D-,C" },
     { "DIAG:TOUCh:TAP",                0, pDiagTap,   2, fn_diag_tap,   NULL, 0, NULL,             "DIAG (unlock): inject logical touch tap x,y" },
     { "DIAG:TOUCh:SWIPe",              0, pDiagSwipe, 4, fn_diag_swipe, NULL, 0, NULL,             "DIAG (unlock): inject logical touch swipe" },

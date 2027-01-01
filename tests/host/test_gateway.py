@@ -1095,6 +1095,113 @@ class TestSongIdCli(unittest.TestCase):
         self.assertEqual(gw_mod._scpi_query_timeout_sec("*IDN?"), 4.5)
         self.assertEqual(gw_mod._scpi_query_timeout_sec("SYST:OTA:STAT?"), 4.5)
 
+    def test_ble_connect_ignores_stale_disconnect_from_retry(self):
+        class FakeServices:
+            def get_characteristic(self, _uuid):
+                return None
+
+        class RetryingBleClient:
+            def __init__(self, _mac, disconnected_callback=None, timeout=15.0):
+                self._on_disc = disconnected_callback
+                self.services = FakeServices()
+                self.mtu_size = 247
+
+            async def __aenter__(self):
+                if self._on_disc is not None:
+                    self._on_disc(self)
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            async def start_notify(self, _uuid, _cb):
+                return None
+
+        async def _scenario():
+            cfg = gw_mod.GatewayConfig(
+                mac="AA:BB:CC:DD:EE:02",
+                bind_host="127.0.0.1",
+                port=0,
+                audio_enabled=False,
+                enable_log_notify=False,
+                imu_cal_enabled=False,
+                instance="unit-retry",
+            )
+            gw = gw_mod.T3BleGateway(cfg)
+
+            async def _noop_sync():
+                return True
+
+            gw.sync_time_and_anchor = _noop_sync
+            task = asyncio.create_task(gw._ble_connect_once(RetryingBleClient))
+            try:
+                await asyncio.sleep(0.05)
+                self.assertFalse(task.done(), "gateway disconnected immediately after connect retry")
+                self.assertEqual(gw._link_state, "connected")
+                self.assertTrue(gw._ble_connected)
+                gw._stop.set()
+                await asyncio.wait_for(task, timeout=1.0)
+            finally:
+                if not task.done():
+                    gw._stop.set()
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+                gw.sink.close()
+
+        asyncio.run(_scenario())
+
+    def test_gateway_ble_timed_release_and_resume(self):
+        async def _scenario():
+            cfg = gw_mod.GatewayConfig(
+                mac="AA:BB:CC:DD:EE:09",
+                bind_host="127.0.0.1",
+                port=0,
+                audio_enabled=False,
+                enable_log_notify=False,
+                imu_cal_enabled=False,
+                instance="unit-rel",
+            )
+            gw = gw_mod.T3BleGateway(cfg)
+            gw._ble_connected = True
+            srv = await asyncio.start_server(gw.handle_tcp_client, "127.0.0.1", 0)
+            port = srv.sockets[0].getsockname()[1]
+            try:
+                r, w = await asyncio.open_connection("127.0.0.1", port)
+                w.write(b"SYST:GATE:BLE:STAT?\n")
+                await w.drain()
+                st0 = (await asyncio.wait_for(r.readline(), 2.0)).decode().strip()
+                self.assertEqual(st0, "CONNECTED,0")
+
+                w.write(b"SYST:GATE:BLE:REL 1800\n")
+                await w.drain()
+                rel_ans = (await asyncio.wait_for(r.readline(), 2.0)).decode().strip()
+                self.assertEqual(rel_ans, "OK,1800")
+                self.assertTrue(gw._ble_release_ev.is_set())
+
+                w.write(b"SYST:GATE:BLE:STAT?\n")
+                await w.drain()
+                st1 = (await asyncio.wait_for(r.readline(), 2.0)).decode().strip()
+                self.assertTrue(st1.startswith("RELEASED,"))
+                rem = int(st1.split(",", 1)[1])
+                self.assertGreater(rem, 1790)
+
+                w.write(b"SYST:GATE:BLE:RES\n")
+                await w.drain()
+                res_ans = (await asyncio.wait_for(r.readline(), 2.0)).decode().strip()
+                self.assertEqual(res_ans, "OK,0")
+                self.assertFalse(gw._ble_release_ev.is_set())
+                w.close()
+                await w.wait_closed()
+            finally:
+                srv.close()
+                await srv.wait_closed()
+                gw.sink.close()
+
+        asyncio.run(_scenario())
+
 
 if __name__ == "__main__":
     unittest.main()

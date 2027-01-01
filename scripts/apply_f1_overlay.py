@@ -99,6 +99,8 @@ def sync_f1_sources() -> list[str]:
         REPO_ROOT / "vendor" / "littlefs" / "lfs.h",
         REPO_ROOT / "vendor" / "littlefs" / "lfs_util.h",
         REPO_ROOT / "vendor" / "help" / "help.h",
+        REPO_ROOT / "vendor" / "graphing" / "graph_cascade.h",
+        REPO_ROOT / "vendor" / "graphing" / "graph_view.h",
         REPO_ROOT / "vendor" / "open-atorch-t3" / "include" / "t3_board.h",
         REPO_ROOT / "vendor" / "open-atorch-t3" / "include" / "t3_bsp.h",
         REPO_ROOT / "firmware" / "core" / "t3_i2c_diag.h",
@@ -126,6 +128,8 @@ def sync_f1_sources() -> list[str]:
         REPO_ROOT / "firmware" / "transport" / "t3_ble_scpi.h",
         REPO_ROOT / "firmware" / "ui" / "t3_ui.h",
         REPO_ROOT / "firmware" / "ui" / "t3_gfx_strip.h",
+        REPO_ROOT / "firmware" / "ui" / "t3_ui_style.h",
+        REPO_ROOT / "firmware" / "ui" / "t3_font_smooth.h",
     ]
     for h in header_copies:
         shutil.copy2(h, dst / "include" / h.name)
@@ -166,6 +170,8 @@ def sync_f1_sources() -> list[str]:
         REPO_ROOT / "vendor" / "littlefs" / "lfs.c",
         REPO_ROOT / "vendor" / "littlefs" / "lfs_util.c",
         REPO_ROOT / "vendor" / "help" / "help.c",
+        REPO_ROOT / "vendor" / "graphing" / "graph_cascade.c",
+        REPO_ROOT / "vendor" / "graphing" / "graph_view.c",
         REPO_ROOT / "vendor" / "open-atorch-t3" / "src" / "t3_bsp.c",
         REPO_ROOT / "firmware" / "core" / "t3_i2c_diag.c",
         REPO_ROOT / "firmware" / "core" / "t3_mem_diag.c",
@@ -188,6 +194,8 @@ def sync_f1_sources() -> list[str]:
         REPO_ROOT / "firmware" / "transport" / "t3_rx_ring.c",
         REPO_ROOT / "firmware" / "transport" / "t3_ble_scpi.c",
         REPO_ROOT / "firmware" / "ui" / "t3_gfx_strip.c",
+        REPO_ROOT / "firmware" / "ui" / "t3_ui_style.c",
+        REPO_ROOT / "firmware" / "ui" / "t3_font_smooth.c",
         REPO_ROOT / "firmware" / "ui" / "t3_ui_minimal.c",
         REPO_ROOT / "firmware" / "app" / "t3_app_main.c",
     ]
@@ -255,6 +263,7 @@ def main() -> int:
         "DEFINES += -DscpiLINE_MAX=256 -DscpiREPLY_MAX=256 -DscpiCHAN_MAX=1 "
         "-DLFS_NAME_MAX=63 -DLFS_NO_MALLOC -DLFS_NO_DEBUG -DLFS_NO_WARN -DLFS_NO_ERROR -DLFS_NO_ASSERT "
         "-DhelpMAX_TOPICS=16 -DhelpMAX_OVERRIDE=4 -DhelpBLOCK_TEXT=512 -DhelpBLOCK_RUNS=24 -DHELP_NO_MALLOC "
+        "-DGRAPH_VIEW_NO_RING -DGRAPH_CASCADE_CFG_I32=0 -DGRAPH_CASCADE_CFG_AVG=0 "
         "-DT3_OTA_TARGET_AC707N=1\n"
         "c_SRC_FILES += " + " ".join(f1_srcs) + "\n\ninclude build/fileList.mk",
         "build/Makefile.mk",
@@ -298,7 +307,8 @@ def main() -> int:
         '    {"t3_sampler",          2 + TASK_PRIO_BASE,     0,   1024,  64  },\n'
         '    {"t3_audio",            1 + TASK_PRIO_BASE,     0,   512,   64  },\n'
         '    {"t3_scpi",             0 + TASK_PRIO_BASE,     0,   1536,  64  },\n'
-        '    {"t3_ui",               TASK_PRIO_BASE - 1,     0,   1024,  64  },',
+        '    {"t3_ui",               TASK_PRIO_BASE - 1,     0,   1024,  64  },\n'
+        '    {"t3_ota",              TASK_PRIO_BASE - 2,     0,   640,   0   },',
         "app_main.c (task_info_table F1)",
     )
     txt = replace_once(

@@ -170,8 +170,9 @@ static inline uint8_t t3_board_identify(void *ctx,
                                         int (*bmp280_answers)(void *ctx),
                                         int (*ens220_answers)(void *ctx))
 {
-    if (bmp280_id_ok(ctx)) return T3_BOARD_BMP280;
-    if (ens220_answers(ctx) && !bmp280_answers(ctx)) return T3_BOARD_ENS220;
+    int bmp_ans = bmp280_answers(ctx);
+    if (bmp_ans && bmp280_id_ok(ctx)) return T3_BOARD_BMP280;
+    if (ens220_answers(ctx) && !bmp_ans) return T3_BOARD_ENS220;
     return T3_BOARD_UNKNOWN;
 }
 
@@ -198,14 +199,12 @@ typedef struct {
     uint8_t warned;
 } t3_board_guard_t;
 
-/* Call at 2 Hz. Retries come first, then one warning each time AUTO is in use on an unknown board. */
+/* Call at 2 Hz. After a RETRY probe, count it in g->tries together with its result, so that the
+ * direction stays PENDING until the last probe is done. Retries come first, then one warning each time AUTO is in use on an unknown board. */
 static inline t3_board_act_t t3_board_guard_step(t3_board_guard_t *g, uint8_t board, uint8_t mode)
 {
     if (board != T3_BOARD_UNKNOWN) return T3_BOARD_ACT_NONE;
-    if (g->tries < T3_BOARD_RETRY_MAX) {
-        g->tries++;
-        return T3_BOARD_ACT_RETRY;
-    }
+    if (g->tries < T3_BOARD_RETRY_MAX) return T3_BOARD_ACT_RETRY;
     if (mode != T3_I_REV_AUTO) {
         g->warned = 0U;
         return T3_BOARD_ACT_NONE;
@@ -1250,6 +1249,8 @@ typedef struct {
 
     /* P2 component memory diagnostics */
     int  (*diag_get_mem)(void *user_ctx, char *buf, size_t cap);
+    int  (*diag_get_mem_peak)(void *user_ctx, char *buf, size_t cap);
+    int  (*diag_get_stack)(void *user_ctx, char *buf, size_t cap);
 
     /* P3 forced overflow test hook */
     int  (*diag_log_burst)(void *user_ctx, uint32_t count);
@@ -1271,9 +1272,16 @@ typedef struct {
     int  (*diag_lcd_info)(void *user_ctx, char *buf, size_t cap);  /* pure read-only */
     int  (*diag_lcd_probe)(void *user_ctx, char *buf, size_t cap); /* locked 5-strip bench */
 
-    /* v0.5.3 D14 selectable HOME layout (1 = HERO default, 0 = MINMAX; preserved across *RST) */
+    /* v0.5.3 D14 selectable HOME layout (t3_home_layout_t); saved to flash, preserved across *RST */
     int  (*set_home_layout)(void *user_ctx, uint8_t layout, uint8_t src);
     int  (*get_home_layout)(void *user_ctx, uint8_t *layout);
+
+    /* UI colour theme (t3_theme_t); saved to flash, preserved across *RST */
+    int  (*set_theme)(void *user_ctx, uint8_t theme);
+    int  (*get_theme)(void *user_ctx, uint8_t *theme);
+    /* V / A / W letters on HOME (0 / 1); saved to flash, preserved across *RST */
+    int  (*set_units)(void *user_ctx, uint8_t on);
+    int  (*get_units)(void *user_ctx, uint8_t *on);
 
     /* v0.6.0 Phase 3: 704 KiB LittleFS (MMEMory:*) & standalone logger (DATA:LOG:*) */
     int  (*fs_get_status)(void *user_ctx, char *buf, size_t cap);
@@ -1323,6 +1331,12 @@ typedef struct {
     int  (*ble_acl_add)(void *user_ctx, const char *arg);
     int  (*ble_acl_set_state)(void *user_ctx, uint8_t enable);
     int  (*ble_acl_clear)(void *user_ctx);
+
+    /* Phase G4: Read-only 500 Hz Raw Tier-1 trace export (TRACe:STATus?, TRACe:DATA?) */
+    int  (*trace_get_status)(void *user_ctx, uint32_t *out_count, uint32_t *out_cap,
+                             uint16_t *out_rate_hz, uint32_t *out_span_ms);
+    int  (*trace_read_raw)(void *user_ctx, uint32_t oldest_idx,
+                           int32_t *out_v_mv, int32_t *out_i_ma);
 } t3_meas_ops_t;
 
 #ifdef __cplusplus
