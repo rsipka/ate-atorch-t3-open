@@ -103,6 +103,19 @@ int t3_ble_scpi_get_link_info(t3_ble_link_info_t *o) { o->connected = !s_ble_off
 uint32_t t3_ble_scpi_get_rx_bytes(void) { return 1234U; }
 uint32_t t3_ble_scpi_get_tx_bytes(void) { return 56789U; }
 
+/* Steady load in INA226 steps: each column of the power graphs then spans one step up and down, stored like
+ * the sampler does. 0 = the moving sample curves. */
+static int32_t s_steady_v, s_steady_i;
+static void steady_col(uint8_t ch, int32_t *mn, int32_t *mx)
+{
+    int32_t a[2], b[2];
+    const float v = T3_MODEL_VBUS_LSB_V * 1e6f, i = T3_MODEL_IBUS_LSB_A * 1e6f;
+    t3_graph_vi_to_steps((int32_t)((float)(s_steady_v - 1) * v), (int32_t)((float)(s_steady_i - 1) * i), a);
+    t3_graph_vi_to_steps((int32_t)((float)(s_steady_v + 1) * v), (int32_t)((float)(s_steady_i + 1) * i), b);
+    *mn = (ch < 2U) ? a[ch] * T3_MODEL_GRAPH_VI_DIV : t3_graph_steps_to_mw(a[0], a[1]);
+    *mx = (ch < 2U) ? b[ch] * T3_MODEL_GRAPH_VI_DIV : t3_graph_steps_to_mw(b[0], b[1]);
+}
+
 void t3_sampler_query_graph(t3_graph_grp_t grp, uint32_t win_ms,
                             const uint8_t *ch_list, uint8_t num_ch,
                             graph_val_cache_t *c)
@@ -156,6 +169,7 @@ void t3_sampler_query_graph(t3_graph_grp_t grp, uint32_t win_ms,
             }
             int32_t mn = val - spread;
             int32_t mx = val + spread;
+            if (grp == T3_GRAPH_GRP_PWR && s_steady_v) steady_col(ch, &mn, &mx);
             if (c->asChDesc[s].eEnvType != graphCH_I16 && mn < 0) mn = 0;
             if (c->asChDesc[s].eEnvType != graphCH_I16 && mx < 0) mx = 0;
             size_t idx = (size_t)s * (size_t)cols + (size_t)i;
@@ -535,6 +549,37 @@ static void check_safety_heal(void)
         s_on_dly = NULL;
         CHECK(s_heal_stage == 3);
     }
+    set_page(PAGE_HOME);
+}
+
+static int count_px(u16 c)
+{
+    int n = 0;
+    for (int y = 40; y < 165; y++) for (int x = 0; x < DISP_W; x++) n += (s_fb[y * DISP_W + x] == c);
+    return n / DISP_W; /* mean height of the trace, px */
+}
+/* The noise of a steady reading must stay a line, not fill the plot */
+static void check_steady_graphs(const char *dir, uint8_t theme)
+{
+    static const ui_page_t pages[3] = { PAGE_GRAPH_VI, PAGE_GRAPH_VP, PAGE_GRAPH_IP };
+    static const char *const names[3] = { "STEADY_VI", "STEADY_VP", "STEADY_IP" };
+    const float v = T3_MODEL_VBUS_LSB_V, i = T3_MODEL_IBUS_LSB_A;
+    const u16 col[3] = { rgb565(255, 190, 48), rgb565(46, 232, 255), rgb565(56, 240, 120) };
+    for (int k = 0; k < 3; k++) {
+        s_steady_v = (int32_t)(20.0f / v);
+        s_steady_i = (int32_t)(1.0f / i);
+        set_page(pages[k]);
+        s_need_full_clear = 1;
+        run_ui(20);
+        shot(dir, theme, names[k]);
+        for (int c = 0; c < 3; c++) {
+            int shown = (c == 0) ? (k < 2) : (c == 1) ? (k != 1) : (k > 0);
+            int px    = count_px(col[c]);
+            CHECK(shown ? (px <= 16) : (px == 0));
+            if (c == ((k == 0) ? 1 : 2)) CHECK(px >= 1); /* the trace in front */
+        }
+    }
+    s_steady_v = s_steady_i = 0;
     set_page(PAGE_HOME);
 }
 
@@ -1027,6 +1072,7 @@ int main(int argc, char **argv)
         s_red_badges = 0U;
         check_home(dir, theme);
         check_zero_dialog(dir, theme);
+        if (theme == 0U) check_steady_graphs(dir, theme);
         check_lock_padlock(dir, theme);
         shot_screen_lock(dir, theme);
         shot_update_screen(dir, theme);
