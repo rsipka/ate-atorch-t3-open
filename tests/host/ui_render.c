@@ -97,7 +97,8 @@ static void sample_snapshot(t3_meas_snapshot_t *s)
     }
 }
 int t3_sampler_get_snapshot(t3_meas_snapshot_t *out) { sample_snapshot(out); return 0; }
-int t3_ble_scpi_get_link_info(t3_ble_link_info_t *o) { o->connected = 1U; o->mtu = 247U; o->notify_en = 1U; return 0; }
+static int s_ble_off;
+int t3_ble_scpi_get_link_info(t3_ble_link_info_t *o) { o->connected = !s_ble_off; o->mtu = 247U; o->notify_en = 1U; return 0; }
 uint32_t t3_ble_scpi_get_rx_bytes(void) { return 1234U; }
 uint32_t t3_ble_scpi_get_tx_bytes(void) { return 56789U; }
 
@@ -275,6 +276,10 @@ void t3_sampler_zero_current(void) { s_zeroed++; }
 void t3_sampler_zero_altitude(void) {}
 void t3_sampler_reset_accumulators(void) {}
 void t3_sampler_trigger_ripple(void) {}
+static t3_ota_view_t s_ota_sim;
+static int s_ota_reqs, s_ota_last_req;
+void t3_sampler_ota_get_view(t3_ota_view_t *o) { *o = s_ota_sim; }
+void t3_sampler_ota_request(uint8_t req) { s_ota_reqs++; s_ota_last_req = req; }
 int  t3_sampler_lock_on_hold_3s(void) { s_unlocks++; s_locked = 0; return 2; }
 void t3_sampler_lock_on_blocked_input(void) { s_blocked++; }
 void t3_sampler_ui_cfg_changed(void) {}
@@ -602,6 +607,130 @@ static void check_input(void)
     play_end();
 }
 
+/* --- Firmware update screen --- */
+
+static void ota_sim(uint8_t phase, uint8_t pct, uint8_t fail, const char *detail)
+{
+    memset(&s_ota_sim, 0, sizeof(s_ota_sim));
+    s_ota_sim.phase = phase; s_ota_sim.pct = pct; s_ota_sim.fail = fail;
+    s_ota_sim.total_b = 648770U; s_ota_sim.done_b = (phase == T3_OTA_PH_UPLOAD) ? 6487U * pct : 648770U;
+    snprintf(s_ota_sim.detail, sizeof(s_ota_sim.detail), "%s", detail);
+}
+static void ev_ota_ready(void) { ota_sim(T3_OTA_PH_READY, 100U, 0U, ""); }
+static void ev_ota_gone(void)  { memset(&s_ota_sim, 0, sizeof(s_ota_sim)); }
+static void ev_ota_upload(void) { ota_sim(T3_OTA_PH_UPLOAD, 1U, 0U, ""); }
+static void ev_ota_keys(void)  { (void)t3_ui_diag_tap(178, 200); (void)t3_ui_diag_key(2U); (void)t3_ui_diag_key(1U); }
+#define OACT 178, 200    /* right button */
+#define OCAN 62, 200     /* left button */
+#define OMID 120, 200    /* CANCEL while it is alone; the gap otherwise */
+#define PLAY_OTA(name, after, ev, ...) \
+    do { s_ota_reqs = s_ota_last_req = 0; PLAY(name, PAGE_SETTINGS, after, ev, __VA_ARGS__); } while (0)
+
+static void check_update_screen(void)
+{
+    static const uint32_t draw_ms[] = { 0U, 5U };
+    for (size_t i = 0; i < sizeof(draw_ms) / sizeof(draw_ms[0]); i++) {
+        s_draw_ms = draw_ms[i];
+        ev_ota_gone();
+        PLAY_OTA("page comes back unchanged", 0U, ev_ota_upload, { 500U, UP, 0, 0U });
+        CHECK(!clean() && s_ota_scr.v.phase == T3_OTA_PH_UPLOAD);
+        ev_ota_gone();
+        PLAY_OTA("page comes back unchanged", 400U, ev_ota_gone, { 500U, UP, 0, 0U });
+        CHECK(clean() && s_page == PAGE_SETTINGS);
+
+        ota_sim(T3_OTA_PH_UPLOAD, 40U, 0U, "");
+        PLAY_OTA("upload: taps, swipes and keys do nothing", 0U, NULL, { 80U, OMID, 0U }, { 200U, UP, 0, 0U },
+                 { 80U, OACT, 0U }, { 200U, UP, 0, 0U }, { 80U, 200, 100, 0U }, { 80U, 40, 100, 0U },
+                 { 200U, UP, 0, 0U }, { 80U, UP, 0, KL }, { 200U, UP, 0, 0U }, { 80U, UP, 0, KR });
+        CHECK(s_ota_reqs == 0 && s_page == PAGE_SETTINGS && !s_zdlg.active && !s_ota_scr.paused);
+        PLAY_OTA("upload stalls", 0U, NULL, { 11000U, UP, 0, 0U });
+        CHECK(s_ota_scr.paused);
+        s_ble_off = 1;
+        PLAY_OTA("upload disconnected", 0U, NULL, { 200U, UP, 0, 0U });
+        CHECK(s_ota_scr.paused);
+        s_ble_off = 0;
+        PLAY_OTA("hold CANCEL", 0U, NULL, { 3000U, OMID, 0U });
+        CHECK(s_ota_reqs == 1 && s_ota_last_req == T3_OTA_REQ_CANCEL);
+        PLAY_OTA("CANCEL released early", 0U, NULL, { 700U, OMID, 0U }, { 100U, UP, 0, 0U }, { 700U, OMID, 0U });
+        CHECK(s_ota_reqs == 0);
+
+        ota_sim(T3_OTA_PH_UPLOADED, 100U, 0U, "");
+        PLAY_OTA("tap VERIFY", 0U, NULL, { 80U, OACT, 0U });
+        CHECK(s_ota_reqs == 1 && s_ota_last_req == T3_OTA_REQ_VERIFY);
+        PLAY_OTA("slide off VERIFY", 0U, NULL, { 80U, OACT, 0U }, { 80U, 178, 100, 0U });
+        CHECK(s_ota_reqs == 0);
+        PLAY_OTA("INSTALL appears under the finger", 300U, ev_ota_ready, { 4000U, OACT, 0U });
+        CHECK(s_ota_reqs == 0);
+
+        ota_sim(T3_OTA_PH_VERIFY, 30U, 0U, "");
+        PLAY_OTA("no buttons while verifying", 0U, NULL, { 3000U, OACT, 0U }, { 200U, UP, 0, 0U }, { 3000U, OCAN, 0U });
+        CHECK(s_ota_reqs == 0);
+
+        ev_ota_ready();
+        PLAY_OTA("a tap does not install", 0U, NULL, { 80U, OACT, 0U }, { 200U, UP, 0, 0U }, { 800U, OACT, 0U });
+        CHECK(s_ota_reqs == 0);
+        PLAY_OTA("remote input does not install", 100U, ev_ota_keys, { 3000U, UP, 0, 0U });
+        CHECK(s_ota_reqs == 0 && s_page == PAGE_SETTINGS);
+        PLAY_OTA("hold INSTALL", 0U, NULL, { 3000U, OACT, 0U });
+        CHECK(s_ota_reqs == 1 && s_ota_last_req == T3_OTA_REQ_INSTALL);
+        PLAY_OTA("hold CANCEL when ready", 0U, NULL, { 1300U, OCAN, 0U });
+        CHECK(s_ota_reqs == 1 && s_ota_last_req == T3_OTA_REQ_CANCEL);
+        PLAY_OTA("locked during the hold", 500U, ev_lock, { 2000U, OACT, 0U });
+        CHECK(s_ota_reqs == 0 && s_ota_scr.locked);
+        PLAY_OTA("popup waits behind the update screen", 100U, ev_popup, { 1300U, OACT, 0U });
+        CHECK(s_ota_reqs == 1 && s_acks == 0 && s_popup_text);
+        PLAY_OTA("both keys", 0U, NULL, { 80U, UP, 0, KL | KR });
+        CHECK(s_uboots == 1);
+
+        ota_sim(T3_OTA_PH_FAILED, 0U, T3_OTA_REQ_VERIFY, "comp_crc_mismatch");
+        PLAY_OTA("RETRY", 0U, NULL, { 80U, OACT, 0U });
+        CHECK(s_ota_reqs == 1 && s_ota_last_req == T3_OTA_REQ_VERIFY);
+        CHECK(strcmp(s_ota_scr.line1, "COMP CRC MISMATCH") == 0);
+        ota_sim(T3_OTA_PH_FAILED, 0U, T3_OTA_REQ_INSTALL, "too_big");
+        PLAY_OTA("install failed: only CANCEL", 0U, NULL, { 1500U, 200, 200, 0U }, { 200U, UP, 0, 0U }, { 1500U, OMID, 0U });
+        CHECK(s_ota_reqs == 1 && s_ota_last_req == T3_OTA_REQ_CANCEL);
+        ev_ota_gone();
+    }
+    play_end();
+}
+
+static void shot_update_screen(const char *dir, uint8_t theme)
+{
+    static const struct { const char *name; uint8_t phase, pct, fail; const char *detail; } k[] = {
+        { "OTA_UPLOAD",   T3_OTA_PH_UPLOAD,   47U,  0U, "" },
+        { "OTA_UPLOADED", T3_OTA_PH_UPLOADED, 100U, 0U, "" },
+        { "OTA_VERIFY",   T3_OTA_PH_VERIFY,   63U,  0U, "" },
+        { "OTA_READY",    T3_OTA_PH_READY,    100U, 0U, "" },
+        { "OTA_INSTALL",  T3_OTA_PH_INSTALL,  0U,   0U, "" },
+        { "OTA_FAILED",   T3_OTA_PH_FAILED,   0U,   T3_OTA_REQ_VERIFY, "comp_crc_mismatch" },
+    };
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        ota_sim(k[i].phase, k[i].pct, k[i].fail, k[i].detail);
+        memset(s_fb, 0xA5, sizeof(s_fb));
+        run_ui(20);
+        for (int p = 0; p < DISP_W * DISP_H; p++) CHECK(s_fb[p] != 0xA5A5U);
+        if (k[i].phase == T3_OTA_PH_UPLOAD) {          /* show the time estimate too */
+            s_ota_t0_b = 0U; s_ota_t0_ms = s_now_ms; s_now_ms += 90000U;
+            s_ota_rx_ms = s_now_ms;
+            run_ui(20);
+        }
+        shot(dir, theme, k[i].name);
+    }
+    ev_ota_ready();
+    s_locked = 1;
+    run_ui(20);
+    shot(dir, theme, "OTA_LOCKED");
+    s_locked = 0;
+    run_ui(20);
+    ota_sim(T3_OTA_PH_UPLOAD, 47U, 0U, "");
+    s_ble_off = 1;
+    run_ui(20);
+    shot(dir, theme, "OTA_PAUSED");
+    s_ble_off = 0;
+    ev_ota_gone();
+    run_ui(20);
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -614,6 +743,7 @@ int main(int argc, char **argv)
     s_lcd_cfg = &s_fake_lcd;
     s_ui_missing_glyphs = 0U;
     check_input();
+    check_update_screen();
     for (uint8_t theme = 0U; theme < T3_THEME_COUNT; theme++) {
         (void)t3_ui_set_theme(theme, 1U);
         for (int p = 0; p < PAGE_COUNT; p++) {
@@ -664,6 +794,7 @@ int main(int argc, char **argv)
         check_home(dir, theme);
         check_zero_dialog(dir, theme);
         check_lock_padlock(dir, theme);
+        shot_update_screen(dir, theme);
         check_safety_heal();
         s_popup_rem = 42U;
         s_popup_text = "CONNECT LOAD|THEN TAP";

@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Firmware Update Screen:** During an update over Bluetooth the meter shows the upload with progress and time left, then offers `VERIFY`, and after a successful check `INSTALL` (hold `1 s`), so an update can be finished on the meter. Also shown when a client runs these steps over SCPI. `CANCEL` (hold `1 s`) deletes the upload.
+
 ---
 
 ## [0.6.3] — 2026-12-31

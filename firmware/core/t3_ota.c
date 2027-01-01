@@ -796,6 +796,7 @@ int t3_ota_begin(t3_ota_t *ota, uint32_t total_len, uint32_t file_crc32, uint8_t
 
     /* A package verified earlier is gone from here on, also when this upload cannot start */
     ota->state = T3_OTA_IDLE;
+    ota->fail = T3_OTA_REQ_NONE;
     ota->total_len = 0U;
     ota->written_bytes = 0U;
     ota->dcrc0_valid = 0U;
@@ -839,6 +840,7 @@ int t3_ota_begin(t3_ota_t *ota, uint32_t total_len, uint32_t file_crc32, uint8_t
     }
 
     ota->file_open = 1U;
+    ota->fail = T3_OTA_REQ_NONE;
     ota->state = T3_OTA_STAGING;
     ota->total_len = total_len;
     ota->expected_file_crc32 = file_crc32;
@@ -933,6 +935,7 @@ static uint16_t fast_crc16(uint16_t crc, uint8_t b)
 
 typedef struct {
     uint32_t out_len;
+    uint32_t app_len;   /* expected, for the progress; 0 = do not report */
     uint32_t app_crc32;
     uint16_t dcrc1;
     uint16_t dcrc0;
@@ -947,6 +950,7 @@ static int dryrun_emit_byte(void *ctx, uint8_t b)
     d->dcrc0 = fast_crc16(d->dcrc0, b);
     d->out_len++;
     if ((d->out_len & 0x3FFFU) == 0U && d->ota && d->ota->ops && d->ota->ops->delay_ms) {
+        if (d->app_len) d->ota->pct = (uint8_t)(10U + (d->out_len / 1024U) * 90U / (d->app_len / 1024U + 1U));
         d->ota->ops->delay_ms(d->ota->ops_ctx, 10U);
         if (d->ota->cancel) return -1;
     }
@@ -1122,6 +1126,7 @@ static int ota_verify_run(t3_ota_t *ota, t3_ota_verify_info_t *out_info, char *d
             rem -= ch;
             raw_done += ch;
             if ((raw_done & 0x7FFFU) == 0U && ota->ops->delay_ms) {
+                ota->pct = (uint8_t)((raw_done / 1024U) * 10U / (comp_len / 1024U + 1U));
                 ota->ops->delay_ms(ota->ops_ctx, 10U);
                 if (ota->cancel) {
                     free(dict_buf); free(probs_buf); free(io_buf);
@@ -1153,6 +1158,7 @@ static int ota_verify_run(t3_ota_t *ota, t3_ota_verify_info_t *out_info, char *d
     ota_dryrun_ctx_t dr;
     memset(&dr, 0, sizeof(dr));
     dr.ota = ota;
+    dr.app_len = app_len;
     uint8_t head_scr[T3_OTA_APP_HEAD_SIZE];
     uint8_t head_plain[T3_OTA_APP_HEAD_SIZE];
     uint8_t can_cache_dcrc0 = 0U;
@@ -1209,17 +1215,33 @@ static int ota_verify_run(t3_ota_t *ota, t3_ota_verify_info_t *out_info, char *d
     return 0;
 }
 
+static void ota_set_failed(t3_ota_t *ota, uint8_t step, const char *detail)
+{
+    snprintf(ota->fail_detail, sizeof(ota->fail_detail), "%.31s", detail);
+    ota->fail = step;
+}
+
 int t3_ota_verify(t3_ota_t *ota, t3_ota_verify_info_t *out_info, char *detail, size_t dcap)
 {
     char why[64] = "";
+    /* Asked too early (nothing uploaded, or still uploading): an error reply, but not a failed update */
     uint8_t complete = (ota && (ota->state == T3_OTA_STAGING || ota->state == T3_OTA_VERIFIED) &&
                         ota->total_len != 0U && ota->written_bytes == ota->total_len) ? 1U : 0U;
+    if (complete) {
+        ota->pct  = 0U;
+        ota->fail = T3_OTA_REQ_NONE;
+        ota->busy = T3_OTA_REQ_VERIFY;
+    }
     int rc = ota_verify_run(ota, out_info, why, sizeof(why));
-    if (complete && rc != 0) {
-        ota->state = T3_OTA_STAGING; /* a package that passed before must not stay installable */
-        ota->dcrc0_valid = 0U;
-        if (ota->cancel) snprintf(why, sizeof(why), "cancelled");
-        snprintf(ota->last_detail, sizeof(ota->last_detail), "%s", why);
+    if (complete) {
+        if (rc != 0) {
+            ota->state = T3_OTA_STAGING; /* a package that passed before must not stay installable */
+            ota->dcrc0_valid = 0U;
+            if (ota->cancel) snprintf(why, sizeof(why), "cancelled");
+            snprintf(ota->last_detail, sizeof(ota->last_detail), "%s", why);
+            ota_set_failed(ota, T3_OTA_REQ_VERIFY, why);
+        }
+        ota->busy = T3_OTA_REQ_NONE;
     }
     if (detail && dcap) snprintf(detail, dcap, "%s", why);
     return rc;
@@ -1245,7 +1267,9 @@ static int ota_package_intact(t3_ota_t *ota, uint8_t *io_buf)
     return (done == ota->comp_len && crc == ota->comp_crc32) ? 1 : 0;
 }
 
-int t3_ota_commit(t3_ota_t *ota)
+#define OTA_RC_CHANGED (-250) /* internal, reported as -200 */
+
+static int ota_commit_run(t3_ota_t *ota)
 {
     if (!ota || ota->state != T3_OTA_VERIFIED || !ota->ops ||
         !ota->ops->raw_read || !ota->ops->res_backup_erase_4k ||
@@ -1441,20 +1465,7 @@ int t3_ota_commit(t3_ota_t *ota)
     }
 
     /* Last check before the running firmware is erased. From then on there is no way back. */
-    int crc;
-    if (!ota_package_intact(ota, plan->io_buf)) {
-        if (ota->ops->hide_committing) {
-            ota->ops->hide_committing(ota->ops_ctx);
-        }
-        free(plan);
-        free(dict_buf);
-        free(probs_buf);
-        ota->state = T3_OTA_ERROR;
-        snprintf(ota->last_detail, sizeof(ota->last_detail), "package_changed");
-        return -200;
-    }
-
-    crc = ota->ops->enter_ram_commit(ota->ops_ctx, plan);
+    int crc = ota_package_intact(ota, plan->io_buf) ? ota->ops->enter_ram_commit(ota->ops_ctx, plan) : OTA_RC_CHANGED;
     /* On real target enter_ram_commit() reboots and never returns; on error/host unfreeze UI */
     if (ota->ops->hide_committing) {
         ota->ops->hide_committing(ota->ops_ctx);
@@ -1468,6 +1479,53 @@ int t3_ota_commit(t3_ota_t *ota)
     return crc;
 }
 
+int t3_ota_commit(t3_ota_t *ota)
+{
+    if (!ota || ota->state != T3_OTA_VERIFIED) return -200;
+    ota->fail = T3_OTA_REQ_NONE;
+    ota->busy = T3_OTA_REQ_INSTALL;
+    int rc = ota_commit_run(ota);
+    if (rc != 0) { /* the old firmware is still running */
+        char why[32];
+        if (rc == OTA_RC_CHANGED) {
+            snprintf(why, sizeof(why), "package_changed");
+            snprintf(ota->last_detail, sizeof(ota->last_detail), "%s", why);
+            rc = -200;
+        } else {
+            snprintf(why, sizeof(why), (rc == -257) ? "too_big" : "error_%d", rc);
+        }
+        if (ota->state == T3_OTA_COMMITTING) ota->state = T3_OTA_ERROR;
+        ota_set_failed(ota, T3_OTA_REQ_INSTALL, why);
+    }
+    ota->busy = T3_OTA_REQ_NONE;
+    return rc;
+}
+
+void t3_ota_get_view(const t3_ota_t *ota, uint8_t pending, t3_ota_view_t *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!ota) return;
+    uint8_t busy = ota->busy ? ota->busy : pending;
+    out->done_b  = ota->written_bytes;
+    out->total_b = ota->total_len;
+    if (busy == T3_OTA_REQ_VERIFY) {
+        out->phase = T3_OTA_PH_VERIFY;
+        out->pct   = ota->busy ? ota->pct : 0U;
+    } else if (busy == T3_OTA_REQ_INSTALL || (ota->state == T3_OTA_COMMITTING && !ota->fail)) {
+        out->phase = T3_OTA_PH_INSTALL;
+    } else if (ota->fail || ota->state == T3_OTA_ERROR) {
+        out->phase = T3_OTA_PH_FAILED;
+        out->fail  = ota->fail;
+        snprintf(out->detail, sizeof(out->detail), "%.31s", ota->fail ? ota->fail_detail : "storage_error");
+    } else if (ota->state == T3_OTA_VERIFIED) {
+        out->phase = T3_OTA_PH_READY;
+    } else if (ota->state == T3_OTA_STAGING) {
+        out->phase = (out->done_b >= out->total_b) ? T3_OTA_PH_UPLOADED : T3_OTA_PH_UPLOAD;
+        out->pct   = out->total_b ? (uint8_t)((uint64_t)out->done_b * 100U / out->total_b) : 0U;
+    }
+}
+
 int t3_ota_abort(t3_ota_t *ota)
 {
     if (!ota) return -1;
@@ -1479,6 +1537,7 @@ int t3_ota_abort(t3_ota_t *ota)
         ota_fs_unlock(ota);
     }
     ota->state = T3_OTA_IDLE;
+    ota->fail = T3_OTA_REQ_NONE;
     ota->total_len = 0U;
     ota->expected_file_crc32 = 0U;
     ota->written_bytes = 0U;

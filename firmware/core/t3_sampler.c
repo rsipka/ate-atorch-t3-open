@@ -1963,6 +1963,7 @@ static void sampler_diag_restore_side_effects(void)
 }
 
 static volatile uint8_t s_ota_vfy_run = 0U;
+static volatile uint8_t s_ota_vfy_remote = 0U; /* a SCPI client waits for the result */
 static void ota_verify_task_kill(void);
 
 void t3_sampler_reset_defaults(void)
@@ -2241,7 +2242,7 @@ int t3_sampler_set_remote_lock(uint8_t locked, uint8_t src)
 void t3_sampler_on_ble_disconnect(void)
 {
     /* Fast, non-blocking path called from btstack disconnect callback (no mutex) */
-    s_ota.cancel = 1U; /* unblock any running SYST:OTA:VERify? within <= 20 ms */
+    if (s_ota_vfy_remote) s_ota.cancel = 1U; /* unblock any running SYST:OTA:VERify? within <= 20 ms */
     if (s_rem_locked) {
         s_rem_locked = 0U;
         t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "REM_LOCK",
@@ -4388,8 +4389,10 @@ static int ops_ota_pos(void *ctx, char *buf, size_t cap)
 static int ops_ota_verify(void *ctx, char *buf, size_t cap)
 {
     (void)ctx;
+    s_ota_vfy_remote = 1U;
     ota_verify_start();
     while (s_ota_vfy_run) os_time_dly(2);
+    s_ota_vfy_remote = 0U;
     const t3_ota_verify_info_t info = s_ota_vfy_info;
     const char *detail = s_ota_vfy_detail;
     int rc = s_ota_vfy_rc;
@@ -4442,6 +4445,41 @@ static int ops_ota_status(void *ctx, char *buf, size_t cap)
     int rc = t3_ota_status(&s_ota, armed, buf, cap);
     os_mutex_post(&s_ota_mutex);
     return rc;
+}
+
+/* --- Update screen on the meter: the UI task asks, the t3_scpi task starts it as for a command --- */
+static volatile uint8_t s_ota_req = T3_OTA_REQ_NONE;
+
+void t3_sampler_ota_get_view(t3_ota_view_t *out)
+{
+    /* s_ota is all zero (= idle) until the first OTA command */
+    t3_ota_get_view(&s_ota, s_ota_vfy_run ? (uint8_t)T3_OTA_REQ_VERIFY : s_ota_req, out);
+}
+
+void t3_sampler_ota_request(uint8_t req)
+{
+    if (s_ota_req != T3_OTA_REQ_NONE) return;
+    s_ota_req = req;
+    t3_ble_scpi_wake_tx();
+}
+
+void t3_sampler_ota_poll(void)
+{
+    uint8_t req = s_ota_req;
+    if (req == T3_OTA_REQ_NONE) return;
+    int rc = 0;
+    t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "OTA_LOCAL", (int32_t)req, 0);
+    if (req == T3_OTA_REQ_VERIFY) {
+        ota_verify_start(); /* logs a failure itself */
+    } else if (req == T3_OTA_REQ_INSTALL) {
+        rc = ops_ota_commit(NULL); /* reboots; returns only on an error */
+    } else if (req == T3_OTA_REQ_CANCEL) {
+        rc = ops_ota_abort(NULL);
+    }
+    s_ota_req = T3_OTA_REQ_NONE;
+    if (rc != 0) {
+        t3_sampler_log_event(T3_EVSEV_WARN, T3_EVSRC_SYS, "OTA_ERR", (int32_t)req, (int32_t)rc);
+    }
 }
 
 static int ops_diag_ota_spiprobe(void *ctx, char *buf, size_t cap)
