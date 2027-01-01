@@ -20,6 +20,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Screen Lock (hold the left button for `2 s`):** Locks or unlocks touch and single button presses on the meter while measuring and the display carry on. A bar fills while the button is held. A short press of the left button now changes the page on release. `SYSTem:LOCK:SCReen ON|OFF` / `?` does the same over SCPI. Both buttons together still enter the bootloader. Off after a restart; `SYSTem:LOCK:REASon?` reports `LOCAL`, and each change logs `SCR_LOCK`.
 - **Firmware Update Screen:** During an update over Bluetooth the meter shows the upload with progress and time left, then offers `VERIFY`, and after a successful check `INSTALL` (hold `1 s`), so an update can be finished on the meter. Also shown when a client runs these steps over SCPI. `CANCEL` (hold `1 s`) deletes the upload.
 - **Build Identifier on `ABOUT`:** Shows the same short commit as `SYSTem:INFo:BUILD?`, so builds of one version can be told apart.
+- **Brightness & Screen Off Time (`SETTINGS` → `DISPLAY`; `firmware/ui/t3_ui_minimal.c`, `firmware/ui/t3_ui_style.{h,c}`, `firmware/core/t3_sampler.c`):**
+  - `BRIGHTNESS` `100` (default), `60`, `30`, or `10 %`, and `SCREEN OFF AFTER` never (default), `1`, `2`, `5`, `10`, or `30` minutes without touch or key. Measuring continues while the screen is dark. The touch or key press that wakes it does nothing else; popups, advisories, and firmware installation wake it too.
+  - Saved in `/cfg/ui.bin` in bits that were `0` before. Firmware without these settings falls back to its default display settings if either is changed from its default.
+  - The `CFG_DISP` rows are `36 px` high now; the `V` / `A` / `W` colour sample is gone.
 
 ### Changed
 - **Better Compressed Update Package (`scripts/t3_ota_push.py`):** About `5 KB` smaller. Firmware since `0.6.0` can install it, but T3 Open Companion needs a version that accepts the new compression settings.
