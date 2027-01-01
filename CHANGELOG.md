@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Screen Lock (hold the left button for `2 s`):** Locks or unlocks touch and single button presses on the meter while measuring and the display carry on. A bar fills while the button is held. A short press of the left button now changes the page on release. `SYSTem:LOCK:SCReen ON|OFF` / `?` does the same over SCPI. Both buttons together still enter the bootloader. Off after a restart; `SYSTem:LOCK:REASon?` reports `LOCAL`, and each change logs `SCR_LOCK`.
+
 ---
 
 ## [0.6.3] — 2026-12-31

@@ -26,6 +26,7 @@ static int      s_draws, s_draw_px;
 static int      s_locked, s_uboots, s_acks, s_blocked, s_unlocks;
 static int      s_tx = -1, s_ty;       /* finger position, x < 0 = up */
 static void   (*s_script)(void);
+static uint8_t  s_local_lock;
 
 struct ui_stub_dbi    dbi_var;
 struct ui_stub_vdocom ui_stub_vdocom;
@@ -250,7 +251,13 @@ int  t3_sampler_adv_show(const char *t, uint32_t d, uint8_t a) { (void)t; (void)
 
 uint8_t t3_sampler_get_lock_mask(void) 
 {
-    return (uint8_t)((s_red_badges || s_locked) ? T3_LOCK_REMOTE : T3_LOCK_NONE);
+    return (uint8_t)(((s_red_badges || s_locked) ? T3_LOCK_REMOTE : 0U) | (s_local_lock ? T3_LOCK_LOCAL : 0U));
+}
+int t3_sampler_toggle_local_lock(void)
+{
+    if (!s_local_lock && t3_sampler_get_lock_mask() != T3_LOCK_NONE) return 0;
+    s_local_lock = !s_local_lock;
+    return s_local_lock ? 1 : 2;
 }
 uint8_t t3_sampler_diag_is_unlocked(void) { return s_red_badges; }
 uint8_t t3_sampler_is_time_synced(void) { return 1U; }
@@ -602,6 +609,139 @@ static void check_input(void)
     play_end();
 }
 
+static void ev_adv_gone(void) { s_adv_text = NULL; }
+
+static int      s_hold_vis;   /* what the hold panel showed when sampled */
+static uint16_t s_hold_fill;
+static ui_page_t s_hold_page;
+static void ev_hold(void) { s_hold_page = s_page; s_hold_vis = s_lock_was_vis; s_hold_fill = s_lock_fill; s_draws = s_draw_px = 0; }
+
+static int s_flashes;   /* times the padlock turned inverted in the picture */
+static void ev_flash(void)
+{
+    static u16 prev;
+    u16 now = s_fb[(LOCK_ICO_Y + 1) * DISP_W + LOCK_ICO_X + 1]; /* corner of the box */
+    if (now == rgb565_fixed(200, 20, 20) && prev != now) s_flashes++;
+    prev = now;
+    s_event = ev_flash;   /* every tick */
+}
+static void ev_unlock(void) { s_local_lock = 0U; }
+
+static void check_screen_lock(void)
+{
+    static const uint32_t draw_ms[] = { 0U, 5U };
+    for (size_t i = 0; i < sizeof(draw_ms) / sizeof(draw_ms[0]); i++) {
+        s_draw_ms = draw_ms[i];
+        s_local_lock = 0U;
+        PLAY("short left press", PAGE_HOME, 0U, NULL, { 400U, UP, 0, KL });
+        CHECK(!s_local_lock && s_page == PAGE_GRAPH_VI);
+        PLAY("page stays until release", PAGE_HOME, 350U, ev_hold, { 400U, UP, 0, KL });
+        CHECK(s_hold_page == PAGE_HOME && s_page == PAGE_GRAPH_VI);
+        PLAY("contact drops out while held", PAGE_HOME, 0U, NULL, { 200U, UP, 0, KL }, { 35U, UP, 0, 0U }, { 700U, UP, 0, KL },
+             { 35U, UP, 0, 0U }, { 1400U, UP, 0, KL });
+        CHECK(s_local_lock && s_page == PAGE_HOME);
+        s_local_lock = 0U;
+        PLAY("one press per contact bounce", PAGE_HOME, 0U, NULL, { 40U, UP, 0, KL }, { 35U, UP, 0, 0U }, { 100U, UP, 0, KL });
+        CHECK(s_page == PAGE_GRAPH_VI);
+        PLAY("left released, then right: no bootloader", PAGE_BARO, 0U, NULL, { 100U, UP, 0, KL }, { 30U, UP, 0, 0U },
+             { 100U, UP, 0, KR });
+        CHECK(s_uboots == 0);
+        PLAY("hold cancelled: same page", PAGE_HOME, 0U, NULL, { 1800U, UP, 0, KL });
+        CHECK(!s_local_lock && s_page == PAGE_HOME && clean());
+        PLAY("short left press, then right joins", PAGE_HOME, 0U, NULL, { 200U, UP, 0, KL }, { 80U, UP, 0, KL | KR });
+        CHECK(s_uboots == 1 && s_page == PAGE_HOME);
+        PLAY("locked remotely during a short press", PAGE_HOME, 100U, ev_lock, { 300U, UP, 0, KL });
+        CHECK(s_page == PAGE_HOME);
+        PLAY("CANCEL in the zero dialog", PAGE_HOME, 0U, NULL, OPEN_T, { 300U, UP, 0, KL });
+        CHECK(!s_zdlg.active && s_page == PAGE_HOME && clean());
+        s_hold_vis = -1;
+        PLAY("no panel on a short press", PAGE_HOME, 350U, ev_hold, { 400U, UP, 0, KL });
+        CHECK(s_hold_vis == 0 && !s_lock_was_vis && s_page == PAGE_GRAPH_VI);
+        PLAY("panel while holding", PAGE_HOME, 1000U, ev_hold, { 1500U, UP, 0, KL }, { 60U, UP, 0, 0U });
+        CHECK(s_hold_vis == 1 && s_hold_fill >= 50U && s_hold_fill <= 66U && !s_lock_was_vis && !s_local_lock);
+        PLAY("panel on a page that stays", PAGE_HOME, 1000U, ev_hold, OPEN_T, { 1500U, UP, 0, KL });
+        CHECK(s_hold_vis == 1 && !s_zdlg.active && s_page == PAGE_HOME && clean()); /* nothing left behind */
+        PLAY("only the bar is repainted", PAGE_HOME, 1000U, ev_hold, { 1900U, UP, 0, KL }, { 0U, 0, 0, 0U });
+        CHECK(s_draws > 10 && s_draw_px / s_draws <= LOCK_BAR_W * STRIP_H);
+        PLAY("no panel under a popup", PAGE_HOME, 0U, ev_popup, { 100U, UP, 0, 0U }, { 1500U, UP, 0, KL }, { 0U, 0, 0, 0U });
+        CHECK(!s_lock_was_vis && s_popup_text);
+        PLAY("no panel while remotely locked", PAGE_HOME, 0U, ev_lock, { 100U, UP, 0, 0U }, { 1500U, UP, 0, KL }, { 0U, 0, 0, 0U });
+        CHECK(!s_lock_was_vis && !s_local_lock);
+        PLAY("hold left locks on the same page", PAGE_HOME, 0U, NULL, { 2300U, UP, 0, KL });
+        CHECK(s_local_lock && s_page == PAGE_HOME && s_uboots == 0);
+        /* play() goes through set_page(), which the lock does not affect */
+        PLAY("locked: touch and short keys", PAGE_HOME, 0U, NULL,
+             { 80U, 120, 100, 0U }, { 200U, UP, 0, 0U }, { 80U, ZTAP, 0U }, { 200U, UP, 0, 0U },
+             { 80U, 200, 100, 0U }, { 80U, 40, 100, 0U }, { 200U, UP, 0, 0U },
+             { 80U, UP, 0, KL }, { 200U, UP, 0, 0U }, { 80U, UP, 0, KR });
+        CHECK(s_local_lock && s_page == PAGE_HOME && !s_zdlg.active && s_zeroed == 0 && s_blocked == 5);
+        s_flashes = 0;
+        PLAY("locked: a tap blinks the padlock", PAGE_SETTINGS, 100U, ev_flash, { 80U, 120, 100, 0U }, { 1500U, UP, 0, 0U });
+        CHECK(s_flashes == 3 && !s_lock_flash && s_page == PAGE_SETTINGS && clean());
+        PLAY("locked: unlocked while it blinks", PAGE_HOME, 300U, ev_unlock, { 80U, 120, 100, 0U }, { 1500U, UP, 0, 0U });
+        CHECK(!s_lock_flash && !s_lock_blinking && !s_local_lock);
+        s_local_lock = 1U;
+        PLAY("locked: hold right", PAGE_HOME, 0U, NULL, { 5000U, UP, 0, KR });
+        CHECK(s_local_lock && s_page == PAGE_HOME && !s_zdlg.active && s_zeroed == 0);
+        PLAY("locked: advisory gone before release", PAGE_HOME, 0U, ev_adv,
+             { 200U, UP, 0, 0U }, { 200U, 20, 228, 0U });
+        CHECK(s_page == PAGE_HOME && s_adv_text == NULL);
+        PLAY("locked: both keys", PAGE_HOME, 0U, NULL, { 80U, UP, 0, KL | KR });
+        CHECK(s_uboots == 1);
+        PLAY("locked: left then both", PAGE_HOME, 0U, NULL, { 500U, UP, 0, KL }, { 3000U, UP, 0, KL | KR });
+        CHECK(s_uboots == 1 && s_local_lock);
+        PLAY("panel while unlocking", PAGE_HOME, 1000U, ev_hold, { 1500U, UP, 0, KL });
+        CHECK(s_hold_vis == 1 && s_local_lock && s_page == PAGE_HOME && clean());
+        PLAY("page is back right after unlocking", PAGE_HOME, 2150U, ev_hold, { 2600U, UP, 0, KL });
+        CHECK(!s_local_lock && s_hold_vis == 0 && !s_adv_was_active && s_page == PAGE_HOME);
+        s_local_lock = 1U;
+        PLAY("hold left unlocks once", PAGE_HOME, 0U, NULL, { 9000U, UP, 0, KL });
+        CHECK(!s_local_lock && s_page == PAGE_HOME && s_uboots == 0);
+        PLAY("not while remotely locked", PAGE_HOME, 0U, ev_lock, { 100U, UP, 0, 0U }, { 2300U, UP, 0, KL });
+        CHECK(!s_local_lock && s_page == PAGE_HOME);
+        PLAY("from the zero dialog", PAGE_HOME, 0U, NULL, OPEN_T, { 2300U, UP, 0, KL });
+        CHECK(s_local_lock && s_zeroed == 0 && !s_zdlg.active && s_page == PAGE_HOME);
+        s_local_lock = 0U;
+    }
+    /* The advisory runs out between the last frame and the release: the tap must not reach MENU */
+    s_local_lock = 1U;
+    for (uint32_t t = 200U; t < 320U; t += 10U) {
+        s_adv_text = NULL;
+        const step_t st[] = { { 300U, 20, 228, 0U }, TAIL };
+        s_draw_ms = 0U;
+        play("advisory timeout race", PAGE_HOME, st, t, ev_adv_gone);
+        CHECK(s_page == PAGE_HOME);
+    }
+    s_local_lock = 0U;
+    play_end();
+}
+
+static void shot_screen_lock(const char *dir, uint8_t theme)
+{
+    s_case = "lock hold picture";
+    set_page(PAGE_HOME);
+    s_keys = KL;
+    run_ui(5);
+    s_now_ms += 1200U;
+    run_ui(20);
+    CHECK(s_lock_was_vis);
+    shot(dir, theme, "LOCK_HOLD");
+    s_local_lock = 1U;
+    s_need_full_clear = 1;
+    run_ui(5);
+    shot(dir, theme, "UNLOCK_HOLD");
+    s_local_lock = 0U;
+    s_now_ms += 700U; /* past the short press; the release below must do nothing */
+    s_keys = 0U;
+    run_ui(2);
+    s_now_ms += KEY_RELEASE_MS;
+    run_ui(20);
+    CHECK(!s_lock_was_vis && !s_local_lock);
+    set_page(PAGE_HOME);
+    run_ui(20);
+    s_case = "pages";
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -614,6 +754,7 @@ int main(int argc, char **argv)
     s_lcd_cfg = &s_fake_lcd;
     s_ui_missing_glyphs = 0U;
     check_input();
+    check_screen_lock();
     for (uint8_t theme = 0U; theme < T3_THEME_COUNT; theme++) {
         (void)t3_ui_set_theme(theme, 1U);
         for (int p = 0; p < PAGE_COUNT; p++) {
@@ -664,6 +805,7 @@ int main(int argc, char **argv)
         check_home(dir, theme);
         check_zero_dialog(dir, theme);
         check_lock_padlock(dir, theme);
+        shot_screen_lock(dir, theme);
         check_safety_heal();
         s_popup_rem = 42U;
         s_popup_text = "CONNECT LOAD|THEN TAP";

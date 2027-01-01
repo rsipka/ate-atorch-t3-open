@@ -11,7 +11,21 @@ This guide describes every on-device screen, touch gesture, footer bar, and phys
 |---|---|
 | **Left button (`PA11`)** | Cycle to the next screen (`HOME → V+I → V+P → I+P → USB/TEMP → RIPPLE → VIB → ATT → MIC → SPEC → BARO → ABOUT → DIAG`) |
 | **Right button (`PB07`)** | Context zero: **BARO** = zero relative altitude (QNH); **ATT** = toggle orientation tare (`ZERO` / clear `REL`); **`HELP` topic** = scroll down; **all other pages** = current zero, after confirmation ([below](#current-zero-confirmation)) |
+| **Hold the left button for `2 s`** | Lock or unlock the screen ([below](#screen-lock)) |
 | **Both buttons together** | **Reboot into `BR35UBOOT1.00` bootloader** (`t3_bsp_enter_uboot()`). The display stops updating until flashed or power-cycled. |
+
+### Screen Lock
+Hold the left button (the one that switches pages) alone for `2 s` to lock the meter, and again for `2 s` to unlock it. The page is back at once, without a message; the red padlock shows that the meter is locked.
+
+![Holding the button, locked, a blocked tap](images/ui/screen_lock.png)
+
+- While locked, taps, swipes and single button presses only make the red padlock in the top bar blink. Measuring, logging, BLE and the display carry on.
+- After `0.5 s` a bar shows how long to keep holding. Let go early to cancel.
+- A short press still steps to the next page, but only when you let go, so holding stays on the same page.
+- **Both buttons together still reboot into the bootloader while locked.** Use the left button alone.
+- The lock is off after a restart. It cannot be set while `SYSTem:LOCK` or a busy operation already locks the meter. `SYSTem:LOCK OFF`, `*RST`, a BLE disconnect and the `3 s` screen hold do not clear it. `SYSTem:LOCK:REASon?` reports it as `LOCAL`.
+- Over SCPI, `SYSTem:LOCK:SCReen ON|OFF` sets and clears the same lock. Locking this way also shows `SCREEN LOCKED` and how to unlock for `2 s`. Touching a locked screen for `3 s` shows the same.
+- A touch still answers a `DISPlay:TEXT` popup.
 
 ### Current Zero Confirmation
 `ZERO` on `HOME`, `ZERO I` in `SETTINGS`, and the right button open a `ZERO CURRENT?` dialog. Remove the load first, otherwise its current becomes the new zero.
