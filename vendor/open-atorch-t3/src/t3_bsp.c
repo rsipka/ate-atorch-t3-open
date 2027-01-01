@@ -2092,16 +2092,6 @@ static inline void t3_dbg_zero_hdr(volatile t3_usb_dbg_t *d)
     }
 }
 
-/* RAM0 is random after power-on. The first vendor log byte used to clear this header, but that log is off. */
-void t3_usb_dbg_init(void)
-{
-    volatile t3_usb_dbg_t *d = t3_dbg_ptr();
-    if (d->magic != T3_DBG_MAGIC) {
-        t3_dbg_zero_hdr(d);
-        d->magic = T3_DBG_MAGIC;
-    }
-}
-
 /* T3_DIAG_CANDIDATE: putbyte log-ring writer hooked by upstream debug_uart_config.c, planned for future gating */
 void t3_usb_dbg_put_log(char a)
 {

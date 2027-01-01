@@ -26,13 +26,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Saved in `/cfg/ui.bin` in bits that were `0` before. Firmware without these settings falls back to its default display settings if either is changed from its default.
   - The `CFG_DISP` rows are `36 px` high now; the `V` / `A` / `W` colour sample is gone.
 
-### Changed
-- **Better Compressed Update Package (`scripts/t3_ota_push.py`):** About `5 KB` smaller. Firmware since `0.6.0` can install it, but T3 Open Companion needs a version that accepts the new compression settings.
-- **Smaller App and Update Package:** The app no longer contains parts of the vendor SDK that the meter does not use, so an update needs less storage and more log data can stay on the meter during it.
-  - Vendor debug log on the serial test pin (`PB03`). Crash reports stay in `DIAGnostic:CRASh?`, but `LOG_LEN` is now `0` and `SYSTem:DEBug:LEVel` prints nothing.
-  - Classic Bluetooth and its headset and phone profiles. Bluetooth Low Energy, which all clients use, stays.
-  - Codecs for prompt tones, calls and music (`WTG`, `mSBC`, `CVSD`, `SBC`). The microphone, spectrum and audio capture do not use them.
-
 ---
 
 ## [0.6.3] — 2026-12-31

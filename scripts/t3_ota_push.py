@@ -51,22 +51,10 @@ def pack_t3o1_bytes(app_bytes: bytes) -> tuple[bytes, dict[str, int]]:
     if pad:
         app_bytes = app_bytes + (b"\xFF" * pad)
 
-    # The decoder in every firmware since 0.6.0 takes a dictionary up to 32 KiB, lc + lp up to 3 and pb up to
-    # 4. The CPU code is 16-bit aligned, so lp=1 and pb=1 pack it better than the usual lp=0 and pb=2. T3 Open
-    # Companion must accept these settings too. No match finder is always the best, so try several.
-    comp = min(
-        (
-            lzma.compress(
-                app_bytes,
-                format=lzma.FORMAT_ALONE,
-                filters=[{"id": lzma.FILTER_LZMA1, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": 32768,
-                          "lc": 2, "lp": 1, "pb": 1, "mf": mf, "nice_len": nice, "depth": depth}],
-            )
-            for mf in (lzma.MF_BT2, lzma.MF_BT3, lzma.MF_BT4)
-            for nice in (24, 32, 40, 48, 64, 128, 273)
-            for depth in (0, 1000)
-        ),
-        key=len,
+    comp = lzma.compress(
+        app_bytes,
+        format=lzma.FORMAT_ALONE,
+        filters=[{"id": lzma.FILTER_LZMA1, "preset": 6, "dict_size": 32768, "lc": 3, "lp": 0, "pb": 2}],
     )
     if lzma.decompress(comp, format=lzma.FORMAT_ALONE) != app_bytes:
         raise AssertionError("LZMA1 round-trip self-check failed")
