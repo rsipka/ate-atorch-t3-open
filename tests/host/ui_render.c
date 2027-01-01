@@ -230,11 +230,17 @@ int t3_sampler_adv_get_ui(t3_adv_state_t *o, uint32_t *seq)
     *seq = 1U;
     return 0;
 }
-int  t3_sampler_popup_ack(void) { return 0; }
+int  t3_sampler_popup_ack(void)
+{
+    if (!s_popup_text) return 0;
+    s_popup_text = NULL;
+    return 1;
+}
 int  t3_sampler_adv_dismiss(void) { return 0; }
 int  t3_sampler_adv_show(const char *t, uint32_t d, uint8_t a) { (void)t; (void)d; (void)a; return 0; }
 
-uint8_t t3_sampler_get_lock_mask(void) { return s_red_badges ? T3_LOCK_REMOTE : T3_LOCK_NONE; }
+static uint8_t s_lock_mask;
+uint8_t t3_sampler_get_lock_mask(void) { return s_red_badges ? T3_LOCK_REMOTE : s_lock_mask; }
 uint8_t t3_sampler_diag_is_unlocked(void) { return s_red_badges; }
 uint8_t t3_sampler_is_time_synced(void) { return 1U; }
 void    t3_sampler_get_ui_diag(uint32_t *a, uint16_t *b) { *a = 0U; *b = 0U; }
@@ -258,7 +264,7 @@ void t3_sampler_zero_current(void) { s_zeroed++; }
 void t3_sampler_zero_altitude(void) {}
 void t3_sampler_reset_accumulators(void) {}
 void t3_sampler_trigger_ripple(void) {}
-int  t3_sampler_lock_on_hold_3s(void) { return 0; }
+int  t3_sampler_lock_on_hold_3s(void) { s_lock_mask = T3_LOCK_NONE; return 0; }
 void t3_sampler_lock_on_blocked_input(void) {}
 void t3_sampler_ui_cfg_changed(void) {}
 void t3_sampler_log_event(uint8_t s, uint8_t r, const char *t, int32_t a, int32_t b) { (void)s; (void)r; (void)t; (void)a; (void)b; }
@@ -279,8 +285,14 @@ int t3_sampler_mic_set_fft_window(uint8_t v, uint8_t s) { (void)v; (void)s; retu
 
 static const t3_sensor_inventory_t s_inv = { 1U, 0x2260U, 1U, 1U, 0U };
 const t3_sensor_inventory_t *t3_bsp_get_inventory(void) { return &s_inv; }
-void t3_bsp_backlight_set(u8 p) { (void)p; }
-void t3_bsp_enter_uboot(void) {}
+static u8 s_backlight = 100U, s_ui_starting;
+void t3_bsp_backlight_set(u8 p)
+{
+    if (!s_ui_starting) s_backlight = p;
+    s_ui_starting = 0U; /* run_ui() starts the task again each time, which sets 100 % */
+}
+static int s_uboot;
+void t3_bsp_enter_uboot(void) { s_uboot++; }
 void t3_bsp_motor_buzz_ex(u16 ms, u8 d, u8 f) { (void)ms; (void)d; (void)f; }
 void t3_bsp_get_touch(s16 *x, s16 *y, u8 *p) { *x = 0; *y = 0; *p = 0U; }
 u32  t3_bsp_scan_keys(void) { return s_keys; }
@@ -291,6 +303,7 @@ static void run_ui(int ticks)
 {
     s_ticks = ticks;
     s_dly_count = 0;
+    s_ui_starting = 1U;
     if (setjmp(s_stop) == 0) ui_task(NULL);
 }
 
@@ -366,6 +379,174 @@ static void check_home(const char *dir, uint8_t theme)
     set_page(PAGE_HOME);
 }
 
+#if !T3_MODEL_HAS_TOUCH
+static void press(u32 keys, int ms)
+{
+    s_keys = keys; run_ui(ms / 10);
+    s_keys = 0U;   run_ui(10);
+}
+#define CLICK(k) press((k), 200)
+#define HOLD(k)  press((k), 800)
+#define FN T3_KEY_FN
+#define BR T3_KEY_BR
+
+static void go_home(void)
+{
+    set_page(PAGE_HOME);
+    memset(s_nav_pos, 0, sizeof(s_nav_pos));
+    s_spec_mode = 0U;
+}
+
+/* Every page and setting must be reachable with the two keys alone */
+static void check_keys(const char *dir, uint8_t theme)
+{
+    s_tick_ms = 10U;
+    go_home();
+
+    /* Function steps through the pages and back to HOME; SPECTRUM has two views */
+    static const ui_page_t ring[] = {
+        PAGE_GRAPH_VI, PAGE_GRAPH_VP, PAGE_GRAPH_IP, PAGE_GRAPH_USB, PAGE_GRAPH_RIPP, PAGE_GRAPH_VIB,
+        PAGE_ATT, PAGE_GRAPH_MIC, PAGE_SPEC, PAGE_SPEC, PAGE_BARO, PAGE_ABOUT, PAGE_HOME
+    };
+    for (size_t i = 0U; i < sizeof(ring) / sizeof(ring[0]); i++) {
+        CLICK(FN);
+        CHECK(s_page == ring[i]);
+        CHECK(s_spec_mode == ((i == 9U) ? 1U : 0U));
+    }
+
+    /* A hold acts while the key is still down, and only once. Short contact dropouts change nothing. */
+    s_keys = FN; run_ui(50); CHECK(s_page == PAGE_HOME);
+    s_keys = 0U; run_ui(2);
+    s_keys = FN; run_ui(20); CHECK(s_page == PAGE_MENU);
+    run_ui(300);             CHECK(s_page == PAGE_MENU && s_nav_pos[PAGE_MENU] == 0U);
+    s_keys = 0U; run_ui(10); CHECK(s_page == PAGE_MENU && s_nav_pos[PAGE_MENU] == 0U);
+
+    /* MENU: every tile, backwards and around; the frame is on screen and the old one is gone */
+    static const ui_page_t tiles[6] = {
+        PAGE_GRAPHS, PAGE_VIBMENU, PAGE_GRAPH_MIC, PAGE_SPEC, PAGE_BARO, PAGE_SETTINGS
+    };
+    const u16 sel = rgb565(240, 246, 255);
+    for (int i = 0; i < 6; i++) {
+        const nav_item_t *it = &k_nav_2x3[i];
+        CHECK(s_nav_pos[PAGE_MENU] == i);
+        for (int j = 0; j < 6; j++) {
+            const nav_item_t *o = &k_nav_2x3[j];
+            CHECK((s_fb[(o->y + 30) * DISP_W + o->x + 1] == sel) == (j == i));
+        }
+        if (i == 1) shot(dir, theme, "KEYS_MENU");
+        HOLD(FN);
+        CHECK(s_page == tiles[i]);
+        set_page(PAGE_MENU);
+        run_ui(10);
+        CHECK(s_fb[(it->y + 30) * DISP_W + it->x + 1] == sel);
+        CLICK(FN);
+    }
+    CHECK(s_nav_pos[PAGE_MENU] == 0U);
+    CLICK(BR); CHECK(s_nav_pos[PAGE_MENU] == 5U);
+    HOLD(FN);  CHECK(s_page == PAGE_SETTINGS);
+    HOLD(BR);  CHECK(s_page == PAGE_MENU);
+    HOLD(BR);  CHECK(s_page == PAGE_HOME);
+
+    /* GRAPHS: the last tile steps the time window */
+    go_home();
+    HOLD(FN); HOLD(FN); CHECK(s_page == PAGE_GRAPHS);
+    uint8_t tw = s_twin_idx;
+    CLICK(BR); HOLD(FN);
+    CHECK(s_page == PAGE_GRAPHS && s_twin_idx == (tw + 1U) % T3_TWIN_COUNT);
+    shot(dir, theme, "KEYS_GRAPHS");
+    s_twin_idx = tw;
+
+    /* A graph: hold pauses, clicks move the cursor, hold goes on */
+    CLICK(FN); HOLD(FN); CHECK(s_page == PAGE_GRAPH_VI && !s_graph_hold);
+    HOLD(FN); CHECK(s_graph_hold);
+    uint16_t cur = s_graph_cursor_col;
+    CLICK(FN); CLICK(FN); CLICK(BR); CHECK(s_graph_cursor_col == cur + 4U);
+    shot(dir, theme, "KEYS_PAUSE");
+    HOLD(FN); CHECK(s_page == PAGE_GRAPH_VI && !s_graph_hold);
+
+    /* SETTINGS > DISPLAY: edit the theme, leave the edit, change the units */
+    go_home();
+    HOLD(FN); CLICK(BR); HOLD(FN); CLICK(FN); HOLD(FN);
+    CHECK(s_page == PAGE_CFG_DISP);
+    HOLD(FN); CHECK(s_nav_edit);
+    shot(dir, theme, "KEYS_EDIT");
+    CLICK(FN); CHECK(s_theme == (theme + 1U) % T3_THEME_COUNT && s_nav_edit);
+    CLICK(BR); CHECK(s_theme == theme && s_nav_edit);
+    HOLD(FN); CHECK(!s_nav_edit && s_page == PAGE_CFG_DISP);
+    CLICK(BR); CHECK(s_nav_pos[PAGE_CFG_DISP] == 2U);
+    HOLD(FN); CHECK(s_units == 0U);
+    HOLD(FN); CHECK(s_units == 1U);
+    HOLD(BR); CHECK(s_page == PAGE_SETTINGS);
+    shot(dir, theme, "KEYS_SETTINGS");
+    CLICK(BR); CLICK(BR); HOLD(FN); CHECK(s_page == PAGE_DIAG);
+    HOLD(FN); CHECK(s_page == PAGE_SETTINGS);
+
+    /* The remaining pages: HELP and its topics, sound and vibration settings */
+    set_page(PAGE_ABOUT); HOLD(FN); CHECK(s_page == PAGE_HELP);
+    CLICK(FN); HOLD(FN); CHECK(s_page == PAGE_HELP_TOPIC && s_help_topic_idx == 1U);
+    CLICK(FN); CHECK(s_page == PAGE_HELP_TOPIC);
+    HOLD(BR); CHECK(s_page == PAGE_HELP);
+    HOLD(BR); CHECK(s_page == PAGE_ABOUT);
+    set_page(PAGE_GRAPH_MIC); HOLD(FN); CHECK(s_page == PAGE_CFG_MIC);
+    HOLD(BR); CHECK(s_page == PAGE_GRAPH_MIC);
+    set_page(PAGE_SPEC); HOLD(FN); CHECK(s_page == PAGE_CFG_AUD);
+    HOLD(BR); CHECK(s_page == PAGE_SPEC);
+    go_home();
+    HOLD(FN); CLICK(FN); HOLD(FN); CLICK(FN); HOLD(FN); CHECK(s_page == PAGE_CFG_VIB);
+    HOLD(BR); CHECK(s_page == PAGE_VIBMENU);
+
+    /* Brightness, screen off, and a press that only wakes the screen */
+    go_home();
+    for (int i = 1; i <= 4; i++) { CLICK(BR); CHECK(s_backlight == k_bl_pct[i % 4]); }
+    HOLD(BR); CHECK(s_backlight == 0U);
+    HOLD(FN); CHECK(s_backlight == 100U && s_page == PAGE_HOME);
+    HOLD(BR); CHECK(s_backlight == 0U);
+    s_popup_text = "HELLO"; run_ui(5); CHECK(s_backlight == 100U);
+    CLICK(FN); CHECK(s_popup_text == NULL && s_page == PAGE_HOME);
+    CLICK(FN); CHECK(s_page == PAGE_GRAPH_VI);
+
+    /* Lock from the host: keys only blink the padlock, 3 s of Function unlock */
+    go_home();
+    s_lock_mask = T3_LOCK_REMOTE;
+    CLICK(FN); HOLD(BR); CHECK(s_page == PAGE_HOME && s_backlight == 100U && s_lock_mask);
+    press(FN, 2800); CHECK(s_lock_mask);
+    press(FN, 3200); CHECK(!s_lock_mask && s_page == PAGE_HOME);
+
+    /* Both keys restart into the bootloader after 3 s, not before, also while locked; then nothing else */
+    s_lock_mask = T3_LOCK_REMOTE;
+    press(FN | BR, 2800); CHECK(s_uboot == 0 && s_page == PAGE_HOME);
+    s_keys = FN; run_ui(5);
+    press(FN | BR, 3200); CHECK(s_uboot == 1 && s_page == PAGE_HOME);
+    s_uboot = 0;
+    s_lock_mask = 0U;
+    s_tick_ms = 0U;
+    go_home();
+}
+
+/* ZERO CURRENT? dialog, opened from SETTINGS. The hold that opens it must not confirm it. */
+static void check_zero_dialog(const char *dir, uint8_t theme)
+{
+    s_zeroed  = 0;
+    s_tick_ms = 10U;
+    go_home();
+    set_page(PAGE_SETTINGS);
+    s_nav_pos[PAGE_SETTINGS] = 3U;
+    press(FN, 2500);
+    CHECK(s_zdlg.active && s_zdlg.shown && s_zdlg_fill == 0U && s_zeroed == 0);
+    shot(dir, theme, "ZERO_IDLE");
+    s_keys = FN; run_ui(61);
+    CHECK(s_zdlg.active && s_zdlg_fill > 45U && s_zdlg_fill < 70U && s_zeroed == 0);
+    shot(dir, theme, "ZERO_HOLD");
+    s_keys = 0U; run_ui(20);
+    CHECK(s_zdlg.active && s_zdlg_fill == 0U && s_zeroed == 0);
+    CLICK(BR); CHECK(!s_zdlg.active && s_zeroed == 0 && s_page == PAGE_SETTINGS);
+    HOLD(FN);  CHECK(s_zdlg.active);
+    press(FN, 1500);
+    CHECK(!s_zdlg.active && s_zeroed == 1 && s_page == PAGE_SETTINGS);
+    s_tick_ms = 0U;
+    go_home();
+}
+#else
 /* ZERO CURRENT? dialog, worked with the right key: open, hold, let go early, hold to the end */
 static void check_zero_dialog(const char *dir, uint8_t theme)
 {
@@ -394,6 +575,8 @@ static void check_zero_dialog(const char *dir, uint8_t theme)
     run_ui(20);
     CHECK(s_zeroed == 1 && memcmp(home, s_fb, sizeof(home)) == 0);
 }
+
+#endif /* T3_MODEL_HAS_TOUCH */
 
 /* Top-bar red padlock: steady red + inverted white-on-red blink contrast across all 7 themes */
 static void check_lock_padlock(const char *dir, uint8_t theme)
@@ -473,6 +656,9 @@ static void check_safety_heal(void)
 
     for (size_t pi = 0U; pi < 4U; pi++) {
         set_page(k_pages[pi]);
+#if !T3_MODEL_HAS_TOUCH
+        s_nav_pos[PAGE_SETTINGS] = 2U; /* keep the frame off the margin that is checked */
+#endif
         s_heal_stage = 0;
         s_on_dly = safety_heal_dly_cb;
         run_ui((int)T3_UI_CACHE_SAFETY_TICKS + 2);
@@ -542,6 +728,9 @@ int main(int argc, char **argv)
         s_red_badges = 0U;
         check_home(dir, theme);
         check_zero_dialog(dir, theme);
+#if !T3_MODEL_HAS_TOUCH
+        check_keys(dir, theme);
+#endif
         check_lock_padlock(dir, theme);
         check_safety_heal();
         s_popup_rem = 42U;

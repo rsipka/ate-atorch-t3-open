@@ -25,7 +25,7 @@ REF_ROOT = REPO_ROOT / ".ref" / "Open-Atorch-T3"
 SDK_ROOT = REF_ROOT / "sdk" / "ac707n" / "SDK"
 
 # Meter to build for (MODEL environment variable) -> advertised Bluetooth name, as in t3_model.h
-BLE_NAMES = {"T3": "T3_MTR", "XT369P": "XT_MTR"}
+BLE_NAMES = {"T3": "T3_MTR", "XT369P": "XT_MTR", "B50": "B50_MTR"}
 
 
 def load_base(rel: str) -> tuple[pathlib.Path, str]:
@@ -125,6 +125,7 @@ def sync_f1_sources() -> list[str]:
         REPO_ROOT / "firmware" / "core" / "t3_popup.h",
         REPO_ROOT / "firmware" / "core" / "t3_meas.h",
         REPO_ROOT / "firmware" / "core" / "t3_model.h",
+        REPO_ROOT / "firmware" / "core" / "t3_keys.h",
         REPO_ROOT / "firmware" / "core" / "t3_version.h",
         REPO_ROOT / "firmware" / "core" / "t3_sampler.h",
         REPO_ROOT / "firmware" / "proto" / "t3_scpi.h",

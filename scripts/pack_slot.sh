@@ -6,11 +6,11 @@
 # Usage: scripts/pack_slot.sh <app.bin> [template] [out_slot]
 #   app.bin    Path to unpacked Release app.bin (e.g. downloaded from GitHub Releases)
 #   template   Path to 0x000000..0x138000 local OEM template (default: .ref/t3_oem_slot_template_138000.bin,
-#              or .ref/xt369p_oem_slot_template_138000.bin with MODEL=XT369P)
-#   out_slot   Output packed slot path (default: build/t3-f1-scpi-slot.bin or build/xt369p-f1-scpi-slot.bin)
+#              xt369p_... with MODEL=XT369P, b50_... with MODEL=B50)
+#   out_slot   Output packed slot path (default: build/t3-f1-scpi-slot.bin, xt369p-..., b50-...)
 #
 # Environment variables:
-#   MODEL=T3|XT369P        Meter the app.bin is for (default: T3)
+#   MODEL=T3|XT369P|B50    Meter the app.bin is for (default: T3)
 #   ALLOW_UNPINNED_REF=0|1 Bypass .ref/Open-Atorch-T3 commit pin check (default: 0)
 set -euo pipefail
 
@@ -25,7 +25,8 @@ MODEL="${MODEL:-T3}"
 case "${MODEL}" in
     T3)     PREFIX=t3 ;;
     XT369P) PREFIX=xt369p ;;
-    *) echo "[pack_slot] ERROR: MODEL must be 'T3' or 'XT369P', got '${MODEL}'." >&2; exit 1 ;;
+    B50)    PREFIX=b50 ;;
+    *) echo "[pack_slot] ERROR: MODEL must be 'T3', 'XT369P' or 'B50', got '${MODEL}'." >&2; exit 1 ;;
 esac
 APP_BIN="$1"
 TEMPLATE="${2:-${REPO_ROOT}/.ref/${PREFIX}_oem_slot_template_138000.bin}"

@@ -714,6 +714,12 @@ static struct gpio_irq_config_st s_tp_irq_cfg = {
 
 void t3_bsp_get_touch(s16 *x, s16 *y, u8 *pressed)
 {
+#if !T3_MODEL_HAS_TOUCH
+    if (x) *x = 0;
+    if (y) *y = 0;
+    if (pressed) *pressed = 0U;
+    return;
+#endif
     u8 do_read = g_tp_irq_pending || (gpio_read(T3_TP_INT_IO) == 0);
     u32 now_ms = t3_bsp_now_ms();
     if (!do_read && g_tp_pressed && (now_ms - g_tp_last_irq_ms > 60U)) {
@@ -898,13 +904,16 @@ void t3_bsp_init(void)
     /* Ensure LCD panel power / CS-control line PA07 is driven high */
     gpio_set_mode(IO_PORT_SPILT(T3_LCD_PWR_IO), PORT_OUTPUT_HIGH);
 
+#if T3_MODEL_HAS_MOTOR
     /* Haptic motor on IO_MT_PG @ 10 kHz, off initially */
     g_motor_pwm_ok = (power_gate_pwm_init(T3_MOTOR_PWM_IO, T3_MOTOR_PWM_FREQ, 0) == 0) ? 1 : 0;
+#endif
 
     os_mutex_create(&s_i2c_mutex[0]);
     os_mutex_create(&s_i2c_mutex[1]);
     s_i2c_mutex_ready = 1;
 
+#if T3_MODEL_HAS_TOUCH
     /* Reset CST816D capacitive touch (PA02) & init BUS0 (event-driven SOFT @ 100 kHz; HW_IIC_0 dedicated to high-rate BUS1) */
     gpio_set_mode(IO_PORT_SPILT(T3_TP_INT_IO), PORT_INPUT_PULLUP_10K);
     gpio_set_mode(IO_PORT_SPILT(T3_TP_RST_IO), PORT_OUTPUT_HIGH);
@@ -933,6 +942,7 @@ void t3_bsp_init(void)
         gpio_set_mode(IO_PORT_SPILT(T3_TP_INT_IO), PORT_INPUT_PULLUP_10K);
         gpio_irq_config(port_x, &s_tp_irq_cfg);
     }
+#endif
 
     /* Init BUS1 (HW_IIC_0 crossbar @ 400 kHz polling, verify INA226 reachable, fallback SOFT).
      * Note: HW_P11_IIC_0 requires P11 co-processor init (iic_hw_v2.c:148 checks P11_IIC->CON & 3 == 3). */
@@ -1199,6 +1209,7 @@ int t3_bsp_motor_is_blanked(void)
 
 void t3_bsp_motor_buzz_ex(u16 duration_ms, u8 duty_pct, u8 blank_vib)
 {
+    if (!T3_MODEL_HAS_MOTOR) return;
     if (duty_pct > 100U) {
         duty_pct = 100U;
     }

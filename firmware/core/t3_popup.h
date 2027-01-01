@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "t3_model.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -125,7 +126,11 @@ int  t3_hid_adv_step(t3_hid_adv_t *h, t3_adv_state_t *adv, const t3_popup_state_
 #define T3_LOCK_HOLD_MS          3000U /* >= 3.0 s continuous screen touch hold emergency unlock */
 #define T3_LOCK_ADV_AUTO_MS      2000U /* 2 s blocked-tap / unlock advisory */
 #define T3_LOCK_ADV_COOLDOWN_MS  5000U /* <= 1 blocked-tap advisory per 5 s */
+#if T3_MODEL_HAS_TOUCH
 #define T3_LOCK_ADV_TEXT_REMOTE  "TOUCH LOCKED BY REMOTE|HOLD 3S TO UNLOCK"
+#else
+#define T3_LOCK_ADV_TEXT_REMOTE  "KEYS LOCKED BY REMOTE|HOLD FN 3S TO UNLOCK"
+#endif
 #define T3_LOCK_ADV_TEXT_BUSY    "BUSY: REMOTE OP ACTIVE"
 #define T3_LOCK_ADV_TEXT_BUSY_3S "BUSY: REMOTE OP ACTIVE|STOP VIA SCPI OR *RST"
 #define T3_LOCK_ADV_TEXT_CLEARED "REMOTE LOCK CLEARED"

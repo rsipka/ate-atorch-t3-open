@@ -1091,6 +1091,7 @@ static int fn_diag_vib_motor(scpi_t *x, const scpi_val_t *v, int n)
 {
     (void)x; (void)n;
     if (!scpi_diag_unlocked(DIAG_CMD_VIB_MOTOR)) return -221;
+    if (!T3_MODEL_HAS_MOTOR) return -241; /* hardware missing */
     if (v[0].i < 20 || v[0].i > 500) return -222;
     if (v[1].i != 0 && v[1].i != 1) return -222;
     if (!SCPI_OP(diag_vib_motor)) return -200;

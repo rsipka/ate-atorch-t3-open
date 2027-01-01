@@ -5,6 +5,13 @@
  */
 #include "t3_help.h"
 #include "help.h"
+#include "t3_model.h"
+
+#if T3_MODEL_HAS_TOUCH
+#define T3_HELP_HOME_LAYOUT "<p>Tap HOME body for next layout</p>"
+#else
+#define T3_HELP_HOME_LAYOUT "<p>Also in SETTINGS, DISPLAY</p>"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -47,7 +54,7 @@ static const char s_t3_help_html[] =
     "<section id=\"disp\" data-title=\"DISPLAY\">"
       "<h1>DISPLAY &amp; POPUP</h1>"
       "<p><code>DISP:HOME HERO|MINMAX|BIG|0..2</code></p>"
-      "<p>Tap HOME body for next layout</p>"
+      T3_HELP_HOME_LAYOUT
       "<p><code>DISP:THEM &lt;name&gt;|0..6</code> <code>THEM:CAT?</code></p>"
       "<p><code>DISP:UNIT ON|OFF</code> V/A/W on HOME</p>"
       "<p><code>DISP:ROT AUTO|0|90|180|270</code></p>"
