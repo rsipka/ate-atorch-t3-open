@@ -570,6 +570,13 @@ def main() -> int:
         "{\n"
         "    return t3_ble_send_norm(0x006A, data, len);\n"
         "}\n\n"
+        "/* Starts or stops advertising after Bluetooth was switched on or off. -1 = not started yet */\n"
+        "int t3_ble_adv_apply(void)\n"
+        "{\n"
+        "    if (!ble_init_flag) return -1;\n"
+        "    rcsp_ble_adv_enable_with_con_dev();\n"
+        "    return 0;\n"
+        "}\n\n"
         "void t3_ble_force_disconnect(void)\n"
         "{\n"
         "    if (app_ble_get_hdl_con_handle(rcsp_server_ble_hdl)) {\n"
@@ -581,6 +588,14 @@ def main() -> int:
         "}\n\n"
         "uint16_t bt_rcsp_custom_att_read_callback(",
         "ble_rcsp_server.c (t3_ble_nus_notify)",
+    )
+    txt = replace_once(
+        txt,
+        "    if (!adv_ctrl_en && en) {\n",
+        "    extern uint8_t t3_sampler_ble_radio_on(void);\n"
+        "    if (en && !t3_sampler_ble_radio_on()) en = 0; /* F1: Bluetooth switched off, or not known yet */\n\n"
+        "    if (!adv_ctrl_en && en) {\n",
+        "ble_rcsp_server.c (Bluetooth off)",
     )
     write_lf(p, txt)
 

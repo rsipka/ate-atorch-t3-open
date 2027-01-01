@@ -192,6 +192,8 @@ void    t3_sampler_ble_pair_on_encrypt(uint8_t status, uint8_t enabled);
 int     t3_sampler_ble_pair_on_request(void);   /* 1 = confirm the new pairing, 0 = don't */
 uint8_t t3_sampler_ble_pair_ready(void);        /* setting loaded after power on */
 uint8_t t3_sampler_ble_pair_allowed(void);      /* 1 = the connected client may use the meter */
+uint8_t t3_sampler_ble_radio_on(void);          /* 1 = may advertise */
+uint8_t t3_sampler_ble_radio_off(void);         /* 1 = switched off on the meter */
 void    t3_sampler_ble_pair_get_view(t3_ble_pair_view_t *out);
 void    t3_sampler_ble_pair_request(uint8_t req); /* T3_BLE_PAIR_REQ_* */
 int     t3_sampler_ble_pair_poll(void);         /* 1 = disconnect the client */

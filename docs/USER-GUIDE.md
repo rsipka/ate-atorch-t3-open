@@ -230,9 +230,9 @@ All changes write through the same validated path as SCPI and emit `CFG_*` audit
 ### `CFG_BLE` — Bluetooth Pairing (`SETTINGS` → `BLE`)
 
 - **`REQUIRE PAIRING`:** `OFF` (default) lets any device in range connect and use the meter without encryption. Tap to switch `ON`: only paired devices can use the meter, over an encrypted link. Switching on removes all earlier pairings, disconnects the current client, and opens pairing for 60 seconds. Switching off takes a second tap within 4 seconds.
-- **`PAIR NEW DEVICE`:** opens pairing for 60 seconds (`OPEN 60 S`); pair the meter in the Bluetooth settings of the PC or phone during that time. One device can pair each time; then it shows `PAIRED`. Check that it was your device (`CONNECTION`): pairing needs no code, so any device in range could pair while it is open. Tap again to close it early.
+- **`PAIR NEW DEVICE`:** opens pairing for 60 seconds (`OPEN 60 S`); pair the meter in the Bluetooth settings of the PC or phone during that time. One device can pair each time; then it shows `PAIRED`. Check that it was your device (`BLUETOOTH`): pairing needs no code, so any device in range could pair while it is open. Tap again to close it early.
 - **`FORGET ALL DEVICES`:** two taps remove all pairings and disconnect the client. Up to 10 devices are stored; the next one replaces the oldest. Only one can be connected at a time.
-- **`CONNECTION`:** `NONE`, `NOT ENCRYPTED`, or `ENCRYPTED`.
+- **`BLUETOOTH`:** `ON`, or the state of the connection: `NOT ENCRYPTED` or `ENCRYPTED`. Two taps switch Bluetooth `OFF`: the meter disconnects the client and is no longer visible (`BLE:OFF` in the top bar) until you tap the row again. Pairings are kept, and the setting survives power cycles. If it can't be read at power on, Bluetooth is on and pairing is required.
 - After the meter has forgotten a device, also remove the meter in the Bluetooth settings of that device before pairing again.
 - A client that doesn't encrypt the link within 30 seconds is disconnected while pairing is required.
 - The settings are saved in `/cfg/ble_pair.bin` and survive `*RST` and power cycles. They can be changed only on the meter; SCPI can read them with `SYSTem:COMMunicate:BLE:PAIR?`.

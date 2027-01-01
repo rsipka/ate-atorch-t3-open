@@ -30,7 +30,9 @@ enum {
     T3_BLE_PAIR_REQ_ON,     /* forgets all devices, requires pairing, opens the window */
     T3_BLE_PAIR_REQ_OFF,
     T3_BLE_PAIR_REQ_WINDOW, /* opens the window, or closes an open one */
-    T3_BLE_PAIR_REQ_FORGET
+    T3_BLE_PAIR_REQ_FORGET,
+    T3_BLE_PAIR_REQ_RADIO_OFF, /* disconnects, and stays invisible until switched on again */
+    T3_BLE_PAIR_REQ_RADIO_ON
 };
 
 /* Result of the last request */
@@ -39,7 +41,8 @@ enum {
     T3_BLE_PAIR_RES_PAIRED,     /* a device paired in the last window */
     T3_BLE_PAIR_RES_CLEAR_FAIL, /* stored pairings could not be removed */
     T3_BLE_PAIR_RES_SAVE_FAIL,  /* works now, but is lost on power off */
-    T3_BLE_PAIR_RES_LOAD_FAIL   /* saved setting unreadable: on until changed on the meter */
+    T3_BLE_PAIR_RES_LOAD_FAIL,  /* saved setting unreadable: on until changed on the meter */
+    T3_BLE_PAIR_RES_RADIO_SAVE_FAIL /* Bluetooth on/off works now, but is lost on power off */
 };
 
 typedef struct {
@@ -53,6 +56,7 @@ typedef struct {
 
 typedef struct {
     uint8_t  require;
+    uint8_t  radio_off;
     uint8_t  connected;
     uint8_t  encrypted;
     uint8_t  result;    /* T3_BLE_PAIR_RES_* */
@@ -67,6 +71,7 @@ typedef struct {
     void                    *ops_ctx;
     uint8_t  ready;     /* settings loaded */
     uint8_t  require;
+    uint8_t  radio_off; /* Bluetooth switched off */
     uint8_t  connected;
     uint8_t  encrypted;
     uint8_t  refused;   /* this connection tried to pair outside the window: never trusted */
@@ -84,7 +89,7 @@ typedef struct {
 void t3_ble_pair_init(t3_ble_pair_t *p, t3_fs_engine_t *fs, const t3_ble_pair_ops_t *ops, void *ops_ctx);
 
 /* Reads the saved setting. No file = off (new meter: a blank flash is formatted and mounted first).
- * Damaged file or file system not mounted = on (it can be switched off on the meter).
+ * Damaged file or file system not mounted = on, and Bluetooth on (it can be switched off on the meter).
  * Until this has run, no device can pair. */
 int  t3_ble_pair_load(t3_ble_pair_t *p);
 
@@ -97,6 +102,8 @@ int  t3_ble_pair_on_request(t3_ble_pair_t *p, uint32_t now_ms); /* new pairing: 
 /* 1 = the connected client may use the meter */
 uint8_t t3_ble_pair_allowed(t3_ble_pair_t *p);
 uint8_t t3_ble_pair_ready(t3_ble_pair_t *p);
+/* 1 = the meter may advertise: setting loaded and Bluetooth not switched off */
+uint8_t t3_ble_pair_radio_on(t3_ble_pair_t *p);
 
 void t3_ble_pair_request(t3_ble_pair_t *p, uint8_t req);
 /* Carries out requests and timeouts (flash access). Returns 1 if the client must be disconnected. */

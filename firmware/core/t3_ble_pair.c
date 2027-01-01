@@ -30,21 +30,22 @@ static int pair_forget_all(const t3_ble_pair_t *p)
     return (p->ops && p->ops->forget_all) ? p->ops->forget_all(p->ops_ctx) : 0;
 }
 
-static void pair_rec_make(uint8_t rec[T3_BLE_PAIR_REC_BYTES], uint8_t require)
+static void pair_rec_make(uint8_t rec[T3_BLE_PAIR_REC_BYTES], uint8_t require, uint8_t radio_off)
 {
     memset(rec, 0, T3_BLE_PAIR_REC_BYTES);
     rec[0] = 'T'; rec[1] = '3'; rec[2] = 'B'; rec[3] = 'P';
     rec[4] = 1U; /* record version */
     rec[5] = require;
+    rec[6] = radio_off;
     uint32_t crc = pair_crc32(rec, 8U);
     for (unsigned i = 0U; i < 4U; i++) rec[8U + i] = (uint8_t)(crc >> (8U * i));
 }
 
-static int pair_save(t3_ble_pair_t *p, uint8_t require)
+static int pair_save(t3_ble_pair_t *p)
 {
     if (!p->fs || !p->fs->mounted) return -1;
     uint8_t rec[T3_BLE_PAIR_REC_BYTES];
-    pair_rec_make(rec, require);
+    pair_rec_make(rec, p->require, p->radio_off);
 
     int ok = 0;
     pair_fs_lock(p);
@@ -72,7 +73,7 @@ void t3_ble_pair_init(t3_ble_pair_t *p, t3_fs_engine_t *fs, const t3_ble_pair_op
 
 int t3_ble_pair_load(t3_ble_pair_t *p)
 {
-    uint8_t require = 1U;
+    uint8_t require = 1U, radio_off = 0U;
     int rc = -1;
     if (p->fs && p->fs->mounted) {
         uint8_t rec[T3_BLE_PAIR_REC_BYTES] = { 0 }, want[T3_BLE_PAIR_REC_BYTES];
@@ -82,9 +83,10 @@ int t3_ble_pair_load(t3_ble_pair_t *p)
         if (err == 0) {
             lfs_ssize_t rd = lfs_file_read(&p->fs->lfs, &f, rec, sizeof(rec));
             (void)lfs_file_close(&p->fs->lfs, &f);
-            pair_rec_make(want, rec[5]);
-            if (rd == (lfs_ssize_t)sizeof(rec) && rec[5] <= 1U && memcmp(rec, want, sizeof(rec)) == 0) {
+            pair_rec_make(want, rec[5], rec[6]);
+            if (rd == (lfs_ssize_t)sizeof(rec) && rec[5] <= 1U && rec[6] <= 1U && memcmp(rec, want, sizeof(rec)) == 0) {
                 require = rec[5];
+                radio_off = rec[6];
                 rc = 0;
             }
         } else if (err == LFS_ERR_NOENT) {
@@ -97,6 +99,7 @@ int t3_ble_pair_load(t3_ble_pair_t *p)
     uint16_t count = (p->ops && p->ops->count) ? p->ops->count(p->ops_ctx) : 0U;
     pair_lock(p);
     p->require = require;
+    p->radio_off = radio_off;
     p->count   = count;
     if (rc != 0) p->result = T3_BLE_PAIR_RES_LOAD_FAIL;
     p->ready   = 1U;
@@ -113,7 +116,7 @@ static uint8_t window_open(const t3_ble_pair_t *p, uint32_t now_ms)
 
 static uint8_t allowed_locked(const t3_ble_pair_t *p)
 {
-    return (!p->require || (p->connected && p->encrypted && !p->refused)) ? 1U : 0U;
+    return (!p->radio_off && (!p->require || (p->connected && p->encrypted && !p->refused))) ? 1U : 0U;
 }
 
 void t3_ble_pair_on_connect(t3_ble_pair_t *p, uint32_t now_ms)
@@ -149,7 +152,7 @@ void t3_ble_pair_on_encrypt(t3_ble_pair_t *p, uint8_t status, uint8_t enabled)
 int t3_ble_pair_on_request(t3_ble_pair_t *p, uint32_t now_ms)
 {
     pair_lock(p);
-    int ok = (p->ready && !p->refused && (!p->require || window_open(p, now_ms))) ? 1 : 0;
+    int ok = (p->ready && !p->radio_off && !p->refused && (!p->require || window_open(p, now_ms))) ? 1 : 0;
     if (ok) {
         p->pairing = 1U;
     } else {
@@ -169,6 +172,7 @@ uint8_t t3_ble_pair_allowed(t3_ble_pair_t *p)
 }
 
 uint8_t t3_ble_pair_ready(t3_ble_pair_t *p) { return p->ready; }
+uint8_t t3_ble_pair_radio_on(t3_ble_pair_t *p) { return (p->ready && !p->radio_off) ? 1U : 0U; }
 
 /* --- Meter side --- */
 
@@ -203,12 +207,17 @@ int t3_ble_pair_poll(t3_ble_pair_t *p, uint32_t now_ms)
     } else if (req == T3_BLE_PAIR_REQ_OFF) {
         p->require = 0U;
         p->window  = 0U;
-    } else if (req == T3_BLE_PAIR_REQ_WINDOW && p->require) {
+    } else if (req == T3_BLE_PAIR_REQ_WINDOW && p->require && !p->radio_off) {
         if (p->window) p->window = 0U;
         else window_start(p, now_ms);
     } else if (req == T3_BLE_PAIR_REQ_FORGET) {
         p->window  = 0U;
         p->refused = p->connected;
+    } else if (req == T3_BLE_PAIR_REQ_RADIO_OFF) {
+        p->radio_off = 1U;
+        p->window    = 0U;
+    } else if (req == T3_BLE_PAIR_REQ_RADIO_ON) {
+        p->radio_off = 0U;
     }
     pair_unlock(p);
 
@@ -221,14 +230,16 @@ int t3_ble_pair_poll(t3_ble_pair_t *p, uint32_t now_ms)
             p->require = 0U;
             pair_unlock(p);
         } else {
-            if (pair_save(p, 1U) != 0) res = T3_BLE_PAIR_RES_SAVE_FAIL;
+            if (pair_save(p) != 0) res = T3_BLE_PAIR_RES_SAVE_FAIL;
             pair_lock(p);
-            window_start(p, now_ms);
+            if (!p->radio_off) window_start(p, now_ms);
             pair_unlock(p);
         }
         kick = 1;
     } else if (req == T3_BLE_PAIR_REQ_OFF) {
-        if (pair_save(p, 0U) != 0) res = T3_BLE_PAIR_RES_SAVE_FAIL;
+        if (pair_save(p) != 0) res = T3_BLE_PAIR_RES_SAVE_FAIL;
+    } else if (req == T3_BLE_PAIR_REQ_RADIO_OFF || req == T3_BLE_PAIR_REQ_RADIO_ON) {
+        if (pair_save(p) != 0) res = T3_BLE_PAIR_RES_RADIO_SAVE_FAIL;
     } else if (req == T3_BLE_PAIR_REQ_FORGET) {
         if (pair_forget_all(p) != 0) res = T3_BLE_PAIR_RES_CLEAR_FAIL;
         kick = 1;
@@ -238,7 +249,7 @@ int t3_ble_pair_poll(t3_ble_pair_t *p, uint32_t now_ms)
     pair_lock(p);
     p->count = count;
     if (res != T3_BLE_PAIR_RES_OK) p->result = res;
-    if (p->refused || (!allowed_locked(p) && (uint32_t)(now_ms - p->conn_ms) >= T3_BLE_PAIR_PLAIN_MS)) kick = 1;
+    if (p->radio_off || p->refused || (!allowed_locked(p) && (uint32_t)(now_ms - p->conn_ms) >= T3_BLE_PAIR_PLAIN_MS)) kick = 1;
     if (!p->connected || p->kicked) kick = 0;
     if (kick) p->kicked = 1U;
     if (p->fs) p->fs->pair_required = p->require;
@@ -251,6 +262,7 @@ void t3_ble_pair_get_view(t3_ble_pair_t *p, uint32_t now_ms, t3_ble_pair_view_t 
     memset(out, 0, sizeof(*out));
     pair_lock(p);
     out->require   = p->require;
+    out->radio_off = p->radio_off;
     out->connected = p->connected;
     out->encrypted = p->encrypted;
     out->result    = p->result;

@@ -1758,6 +1758,8 @@ void t3_sampler_ble_acl_clear_local(void)
 void t3_sampler_ble_pair_on_connect(void)    { if (s_pair_init) t3_ble_pair_on_connect(&s_ble_pair, t3_now_ms()); }
 void t3_sampler_ble_pair_on_disconnect(void) { if (s_pair_init) t3_ble_pair_on_disconnect(&s_ble_pair); }
 uint8_t t3_sampler_ble_pair_ready(void)      { return (s_pair_init && t3_ble_pair_ready(&s_ble_pair)) ? 1U : 0U; }
+uint8_t t3_sampler_ble_radio_on(void)        { return s_pair_init ? t3_ble_pair_radio_on(&s_ble_pair) : 0U; }
+uint8_t t3_sampler_ble_radio_off(void)       { return (s_pair_init && s_ble_pair.radio_off) ? 1U : 0U; }
 uint8_t t3_sampler_ble_pair_allowed(void)    { return s_pair_init ? t3_ble_pair_allowed(&s_ble_pair) : 1U; }
 
 void t3_sampler_ble_pair_on_encrypt(uint8_t status, uint8_t enabled)

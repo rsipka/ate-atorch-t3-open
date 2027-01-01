@@ -2490,7 +2490,47 @@ static void test_ble_pair(t3_fs_engine_t *fs)
     (void)t3_ble_pair_poll(p, 7U);
     assert(t3_fs_format(fs) == 0);
     t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
-    assert(t3_ble_pair_load(p) == 0 && p->require == 0U);
+    assert(t3_ble_pair_radio_on(p) == 0U); /* not known yet: don't advertise */
+    assert(t3_ble_pair_load(p) == 0 && p->require == 0U && t3_ble_pair_radio_on(p) == 1U);
+
+    /* Bluetooth off: disconnects at once, accepts nobody, survives a restart */
+    t3_ble_pair_on_connect(p, 10U);
+    assert(t3_ble_pair_allowed(p) == 1U);
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_RADIO_OFF);
+    assert(t3_ble_pair_poll(p, 11U) == 1 && t3_ble_pair_allowed(p) == 0U && t3_ble_pair_radio_on(p) == 0U);
+    t3_ble_pair_on_disconnect(p);
+    t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+    assert(t3_ble_pair_load(p) == 0 && p->require == 0U && t3_ble_pair_radio_on(p) == 0U);
+    t3_ble_pair_on_connect(p, 12U);
+    assert(t3_ble_pair_on_request(p, 12U) == 0 && t3_ble_pair_poll(p, 12U) == 1);
+    t3_ble_pair_on_disconnect(p);
+
+    /* Requiring pairing keeps it off and opens no window */
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_ON);
+    (void)t3_ble_pair_poll(p, 13U);
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_WINDOW);
+    (void)t3_ble_pair_poll(p, 14U);
+    t3_ble_pair_get_view(p, 14U, &v);
+    assert(v.require == 1U && v.radio_off == 1U && v.window_s == 0U);
+    t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+    assert(t3_ble_pair_load(p) == 0 && p->require == 1U && p->radio_off == 1U);
+
+    /* On again: the pairing setting is unchanged */
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_RADIO_ON);
+    (void)t3_ble_pair_poll(p, 15U);
+    t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+    assert(t3_ble_pair_load(p) == 0 && p->require == 1U && t3_ble_pair_radio_on(p) == 1U);
+
+    fs->mounted = 0U;
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_RADIO_OFF);
+    (void)t3_ble_pair_poll(p, 16U);
+    assert(p->radio_off == 1U && p->result == T3_BLE_PAIR_RES_RADIO_SAVE_FAIL);
+    fs->mounted = 1U;
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_RADIO_ON);
+    (void)t3_ble_pair_poll(p, 17U);
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_OFF);
+    (void)t3_ble_pair_poll(p, 18U);
+    assert(t3_ble_pair_radio_on(p) == 1U && p->require == 0U);
 }
 
 static t3_ble_acl_t s_test_acl;

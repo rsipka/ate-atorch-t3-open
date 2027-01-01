@@ -23,6 +23,7 @@ extern int t3_ble_nus_notify(const u8 *data, u16 len);
 extern int t3_ble_log_notify(const u8 *data, u16 len);
 extern int t3_ble_aud_notify(const u8 *data, u16 len);
 extern void t3_ble_force_disconnect(void);
+extern int  t3_ble_adv_apply(void);
 
 #define RX_RING_SIZE 1024U
 
@@ -342,6 +343,7 @@ static __attribute__((noinline)) void scpi_task(void *priv)
     uint32_t last_log_tx_ms = t3_now_ms() - 100U;
     uint8_t  skip_pend      = 0U;
     uint8_t  aud_burst      = 0U;
+    int      radio_applied  = -1;
 
     for (;;) {
         /* Wait up to 100 ms (10 ticks) unless Priority-3 audio TX has more packets ready */
@@ -375,6 +377,9 @@ static __attribute__((noinline)) void scpi_task(void *priv)
             s_aud_notify_en = 0;
             t3_ble_force_disconnect();
         }
+        /* Advertising waits for the saved setting; retried until Bluetooth has started */
+        int radio = t3_sampler_ble_radio_on();
+        if (radio != radio_applied && t3_ble_adv_apply() == 0) radio_applied = radio;
 
         /* Priority 2: rate-limited (<= 10 notifies/s, 1 per turn) 6E400004 event log notify.
          * Peek -> notify -> consume-on-success guarantees zero transport drops on BLE_BUFFER_FULL. */

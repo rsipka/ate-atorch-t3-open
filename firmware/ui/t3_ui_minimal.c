@@ -764,7 +764,8 @@ static void draw_top_bar_col(const char *title, const char *badge,
         strip_fill_rect(192, 3, 42, 15, H, rgb565_fixed(200, 20, 20));
         strip_draw_str_med(201, 6, H, "REC", rgb565_fixed(255, 255, 255));
     } else {
-        const char *btxt = ble->connected ? (ble->notify_en ? "BLE:RDY" : "BLE:CON") : "BLE:ADV";
+        const char *btxt = ble->connected ? (ble->notify_en ? "BLE:RDY" : "BLE:CON") :
+                           t3_sampler_ble_radio_off() ? "BLE:OFF" : "BLE:ADV";
         u16 bcol = ble->connected
             ? (ble->notify_en ? rgb565(56, 240, 120) : rgb565(46, 232, 255))
             : rgb565(140, 175, 210);
@@ -798,7 +799,7 @@ static uint32_t ui_top_sig(const t3_meas_snapshot_t *snap, const t3_ble_link_inf
         if (snap->ibus_ua > 0)       dir = 1U;
         else if (snap->ibus_ua < 0)  dir = 2U;
     }
-    uint32_t ble_st = ble->connected ? (ble->notify_en ? 2U : 1U) : 0U;
+    uint32_t ble_st = ble->connected ? (ble->notify_en ? 2U : 1U) : t3_sampler_ble_radio_off() ? 3U : 0U;
     uint32_t rec    = (t3_audio_cap_get_state() != (uint8_t)T3_AUD_STATE_IDLE) ? 1U : 0U;
     uint32_t tsyn   = t3_sampler_is_time_synced() ? 1U : 0U;
     uint32_t diag_u = t3_sampler_diag_is_unlocked() ? 1U : 0U;
@@ -3255,10 +3256,10 @@ static __attribute__((noinline)) void render_cfg_disp(const t3_meas_snapshot_t *
     draw_footer("SET", "MENU", "HOME");
 }
 
-/* --- Page: CFG_BLE (Require Pairing, Pair New Device, Forget All Devices, Connection) --- */
+/* --- Page: CFG_BLE (Require Pairing, Pair New Device, Forget All Devices, Bluetooth on/off) --- */
 
 #define BLE_ASK_MS 4000U /* second tap */
-enum { BLE_ASK_NONE = 0, BLE_ASK_OFF, BLE_ASK_FORGET };
+enum { BLE_ASK_NONE = 0, BLE_ASK_OFF, BLE_ASK_FORGET, BLE_ASK_RADIO };
 static uint8_t  s_ble_ask    = BLE_ASK_NONE;
 static uint32_t s_ble_ask_ms = 0U;
 static uint8_t  s_tap_remote = 0U; /* handling a DIAG:TOUCh:TAP */
@@ -3279,6 +3280,7 @@ static __attribute__((noinline)) void render_cfg_ble(const t3_meas_snapshot_t *s
                     ((uint64_t)v.connected << 10) |
                     ((uint64_t)v.encrypted << 11) |
                     ((uint64_t)(v.result & 7U) << 32) |
+                    ((uint64_t)v.radio_off << 35) |
                     ((uint64_t)ask << 14) |
                     ((uint64_t)(v.window_s & 0xFFU) << 16) |
                     ((uint64_t)(v.count & 0xFFU) << 24);
@@ -3305,9 +3307,9 @@ static __attribute__((noinline)) void render_cfg_ble(const t3_meas_snapshot_t *s
 
     if (v.window_s) snprintf(val, sizeof(val), "OPEN %u S", (unsigned)v.window_s);
     draw_cfg_row(71, 46, "PAIR NEW DEVICE (TAP)",
-                 !v.require ? "ALWAYS OPEN" : v.window_s ? val :
+                 v.radio_off ? "BLUETOOTH OFF" : !v.require ? "ALWAYS OPEN" : v.window_s ? val :
                  (v.result == T3_BLE_PAIR_RES_PAIRED) ? "PAIRED" : "CLOSED",
-                 !v.require ? grey : v.window_s ? amber : (v.result == T3_BLE_PAIR_RES_PAIRED) ? green : grey, 0);
+                 (v.radio_off || !v.require) ? grey : v.window_s ? amber : (v.result == T3_BLE_PAIR_RES_PAIRED) ? green : grey, 0);
     strip_clear(bg_main, 1); flush_strip(117, 1);
 
     if (v.count) snprintf(val, sizeof(val), "%u STORED", (unsigned)v.count);
@@ -3317,8 +3319,12 @@ static __attribute__((noinline)) void render_cfg_ble(const t3_meas_snapshot_t *s
                  (v.result == T3_BLE_PAIR_RES_CLEAR_FAIL) ? red : (ask == BLE_ASK_FORGET) ? amber : rgb565(46, 232, 255), 0);
     strip_clear(bg_main, 1); flush_strip(164, 1);
 
-    draw_cfg_row(165, 46, "CONNECTION", !v.connected ? "NONE" : v.encrypted ? "ENCRYPTED" : "NOT ENCRYPTED",
-                 !v.connected ? grey : v.encrypted ? green : amber, 0);
+    draw_cfg_row(165, 46, "BLUETOOTH (TAP)",
+                 (ask == BLE_ASK_RADIO) ? "TAP AGAIN: OFF" :
+                 (v.result == T3_BLE_PAIR_RES_RADIO_SAVE_FAIL) ? (v.radio_off ? "OFF, NOT SAVED" : "ON, NOT SAVED") :
+                 v.radio_off ? "OFF" : !v.connected ? "ON" : v.encrypted ? "ENCRYPTED" : "NOT ENCRYPTED",
+                 (ask == BLE_ASK_RADIO || v.result == T3_BLE_PAIR_RES_RADIO_SAVE_FAIL) ? amber :
+                 v.radio_off ? grey : (!v.connected || v.encrypted) ? green : amber, 0);
 
     draw_footer("SET", "MENU", "HOME");
 }
@@ -3340,10 +3346,14 @@ static void cfg_ble_tap(int16_t y)
             s_ble_ask = BLE_ASK_OFF;
         }
     } else if (y >= 71 && y < 117) {
-        if (v.require) t3_sampler_ble_pair_request(T3_BLE_PAIR_REQ_WINDOW);
+        if (v.require && !v.radio_off) t3_sampler_ble_pair_request(T3_BLE_PAIR_REQ_WINDOW);
     } else if (y >= 118 && y < 164) {
         if (asked == BLE_ASK_FORGET) t3_sampler_ble_pair_request(T3_BLE_PAIR_REQ_FORGET);
         else s_ble_ask = BLE_ASK_FORGET;
+    } else if (y >= 165 && y < 211) {
+        if (v.radio_off) t3_sampler_ble_pair_request(T3_BLE_PAIR_REQ_RADIO_ON);
+        else if (asked == BLE_ASK_RADIO) t3_sampler_ble_pair_request(T3_BLE_PAIR_REQ_RADIO_OFF);
+        else s_ble_ask = BLE_ASK_RADIO;
     }
     s_ble_ask_ms = (uint32_t)jiffies_msec();
     s_need_redraw = 1;

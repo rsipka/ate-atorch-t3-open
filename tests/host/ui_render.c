@@ -284,6 +284,7 @@ static t3_ble_pair_view_t s_pair;
 static uint8_t s_pair_req;
 void    t3_sampler_ble_pair_get_view(t3_ble_pair_view_t *o) { *o = s_pair; }
 void    t3_sampler_ble_pair_request(uint8_t r) { s_pair_req = r; }
+uint8_t t3_sampler_ble_radio_off(void) { return s_pair.radio_off; }
 uint8_t t3_sampler_get_curr_reverse(void) { return 1U; }
 uint8_t t3_sampler_get_curr_rev_mode(void) { return T3_I_REV_AUTO; }
 uint8_t t3_sampler_get_board(void) { return T3_BOARD_UNKNOWN + 1U; }
@@ -448,7 +449,7 @@ static uint8_t pair_tap(int16_t y)
     return s_pair_req;
 }
 
-/* CFG_BLE rows: require pairing (24..69), pair new device (71..116), forget all (118..163) */
+/* CFG_BLE rows: require pairing (24..69), pair new device (71..116), forget all (118..163), Bluetooth (165..210) */
 static void check_cfg_ble(const char *dir, uint8_t theme)
 {
     set_page(PAGE_SETTINGS);
@@ -484,6 +485,14 @@ static void check_cfg_ble(const char *dir, uint8_t theme)
     CHECK(pair_tap(141) == T3_BLE_PAIR_REQ_NONE);
     CHECK(pair_tap(141) == T3_BLE_PAIR_REQ_FORGET);
     CHECK(pair_tap(188) == T3_BLE_PAIR_REQ_NONE);
+    CHECK(pair_tap(188) == T3_BLE_PAIR_REQ_RADIO_OFF);
+    s_pair.radio_off = 1U;
+    s_pair.connected = s_pair.encrypted = 0U;
+    run_ui(20);
+    shot(dir, theme, "CFG_BLE_RADIO_OFF");
+    CHECK(pair_tap(94) == T3_BLE_PAIR_REQ_NONE);
+    CHECK(pair_tap(188) == T3_BLE_PAIR_REQ_RADIO_ON);
+    s_pair.radio_off = 0U;
 
     /* DIAG:TOUCh:TAP reaches the page but changes nothing */
     for (int16_t y = 24; y < 212; y += 47) {
