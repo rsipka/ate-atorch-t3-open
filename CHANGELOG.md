@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Brightness & Screen Off Time (`SETTINGS` → `DISPLAY`; `firmware/ui/t3_ui_minimal.c`, `firmware/ui/t3_ui_style.{h,c}`, `firmware/core/t3_sampler.c`):**
+  - `BRIGHTNESS` `100` (default), `60`, `30`, or `10 %`, and `SCREEN OFF AFTER` never (default), `1`, `2`, `5`, `10`, or `30` minutes without touch or key. Measuring continues while the screen is dark. The touch or key press that wakes it does nothing else; popups, advisories, and firmware installation wake it too.
+  - Saved in `/cfg/ui.bin` in bits that were `0` before. Firmware without these settings falls back to its default display settings if either is changed from its default.
+  - The `CFG_DISP` rows are `36 px` high now; the `V` / `A` / `W` colour sample is gone.
+
 ---
 
 ## [0.6.3] — 2026-12-31

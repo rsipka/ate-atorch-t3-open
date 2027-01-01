@@ -7023,9 +7023,11 @@ int main(int argc, char **argv)
 
                 uint8_t rec[T3_UI_CFG_REC_BYTES];
                 t3_ui_cfg_t c, want;
-                for (uint8_t i = 0U; i < T3_HOME_COUNT * 2U; i++) {
+                for (uint8_t i = 0U; i < T3_HOME_COUNT * 2U * T3_SCR_OFF_COUNT * T3_BRIGHT_COUNT; i++) {
                     want = (t3_ui_cfg_t){ T3_THEME_BLACK, (uint8_t)(i % T3_HOME_COUNT),
-                                          (uint8_t)(i / T3_HOME_COUNT) };
+                                          (uint8_t)(i / T3_HOME_COUNT % 2U),
+                                          (uint8_t)(i / (T3_HOME_COUNT * 2U) % T3_SCR_OFF_COUNT),
+                                          (uint8_t)(i / (T3_HOME_COUNT * 2U * T3_SCR_OFF_COUNT)) };
                     memset(&c, 9, sizeof(c));
                     t3_ui_cfg_encode(&want, rec);
                     assert((rec[6] & 1U) == 0U); /* bit 0 always written as 0 */
@@ -7046,6 +7048,16 @@ int main(int argc, char **argv)
                 t3_ui_cfg_encode(&want, rec);
                 assert(t3_ui_cfg_decode(rec, &c) == -1);
 
+                want.home    = T3_HOME_HERO;
+                want.scr_off = T3_SCR_OFF_COUNT;
+                t3_ui_cfg_encode(&want, rec);
+                assert(t3_ui_cfg_decode(rec, &c) == -1);
+                want.scr_off = 0U;
+                want.bright  = T3_BRIGHT_COUNT;
+                t3_ui_cfg_encode(&want, rec);
+                assert(t3_ui_cfg_decode(rec, &c) == -1);
+                want.bright  = 0U;
+
                 /* Unknown record version and unused bits */
                 want.home = T3_HOME_BIG;
                 t3_ui_cfg_encode(&want, rec);
@@ -7054,7 +7066,7 @@ int main(int argc, char **argv)
                 rec[7] = t3_log_crc8(rec, 7U);
                 assert(t3_ui_cfg_decode(rec, &c) == -1);
                 rec[4]--;
-                rec[6] |= 0x10U;
+                rec[6] |= 0x80U;
                 rec[7] = t3_log_crc8(rec, 7U);
                 assert(t3_ui_cfg_decode(rec, &c) == -1);
                 g_pass++;
@@ -8162,8 +8174,8 @@ int main(int argc, char **argv)
         assert(t3_fs_boot_mount(&s_osim.fs) == 0);
         {
             /* UI choices file: missing, written, rewritten, read back */
-            const t3_ui_cfg_t c1 = { T3_THEME_LIGHT, T3_HOME_HERO, 1U };
-            const t3_ui_cfg_t c2 = { T3_THEME_BLACK, T3_HOME_BIG, 0U };
+            const t3_ui_cfg_t c1 = { T3_THEME_LIGHT, T3_HOME_HERO, 1U, 5U, 3U };
+            const t3_ui_cfg_t c2 = { T3_THEME_BLACK, T3_HOME_BIG, 0U, 0U, 0U };
             t3_ui_cfg_t c;
             assert(t3_ui_cfg_load(&s_osim.fs, &c) == -1);
             assert(t3_ui_cfg_save(&s_osim.fs, &c1) == 0);

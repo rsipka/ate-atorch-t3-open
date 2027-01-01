@@ -219,6 +219,11 @@ static uint32_t        s_spec_last_seq    = 0U;
 static volatile uint8_t s_spec_mode       = 0U; /* 0 = Split+Waterfall, 1 = Full-Height */
 static volatile uint8_t s_home_layout     = T3_HOME_DEFAULT; /* t3_home_layout_t */
 static volatile uint8_t s_units           = T3_UNITS_DEFAULT; /* V / A / W letters on HOME */
+static volatile uint8_t s_scr_off         = 0U; /* see t3_scr_off_min() */
+static volatile uint8_t s_bright          = 0U; /* see t3_bright_pct() */
+static volatile uint8_t s_bl_restore      = 0U; /* set the backlight again although it has not changed */
+static uint8_t          s_scr_dark        = 0U; /* turned off by the display off time */
+static uint32_t         s_scr_active_ms   = 0U; /* last touch, key or message */
 static volatile uint32_t s_spec_frame_cnt = 0U;
 
 /* v0.5 P2/P3 Local-only volatile REC ARM state (C1, P2-01; spinlock-protected so
@@ -2990,14 +2995,16 @@ static __attribute__((noinline)) void render_cfg_aud(const t3_meas_snapshot_t *s
     draw_footer("SPEC", "MIC", "MENU");
 }
 
-/* --- Page: CFG_DISP (Colour Theme, HOME Layout, Units + Colour Sample) --- */
+/* --- Page: CFG_DISP (Colour Theme, HOME Layout, Units, Brightness, Display Off Time) --- */
 
 static __attribute__((noinline)) void render_cfg_disp(const t3_meas_snapshot_t *snap, const t3_ble_link_info_t *ble, int force_full)
 {
     uint64_t bsig = ((uint64_t)(s_rot_active & 0x1FFU)) |
                     ((uint64_t)s_theme << 9) |
                     ((uint64_t)(s_home_layout & 3U) << 18) |
-                    ((uint64_t)(s_units & 1U) << 20);
+                    ((uint64_t)(s_units & 1U) << 20) |
+                    ((uint64_t)s_scr_off << 21) |
+                    ((uint64_t)s_bright << 24);
     t3_ui_dirty_t d = t3_ui_cache_eval(&s_ui_cache, (uint8_t)PAGE_CFG_DISP,
                                        ui_top_sig(snap, ble), bsig, 0ULL, force_full);
 
@@ -3007,30 +3014,20 @@ static __attribute__((noinline)) void render_cfg_disp(const t3_meas_snapshot_t *
     if (!d.draw_body && !d.draw_dyn) return;
 
     u16 bg_main = rgb565(0, 0, 0);
-    strip_clear(bg_main, 4); flush_strip(22, 4);
-    draw_cfg_row(26, 48, "COLOR THEME", t3_theme_name(s_theme), rgb565(46, 232, 255), 1);
-    strip_clear(bg_main, 4); flush_strip(74, 4);
-    draw_cfg_row(78, 48, "HOME LAYOUT (TAP)", (s_home_layout == T3_HOME_BIG) ? "BIG" :
+    char pct[8], off[16] = "NEVER";
+    snprintf(pct, sizeof(pct), "%u %%", (unsigned)t3_bright_pct(s_bright));
+    if (t3_scr_off_min(s_scr_off)) snprintf(off, sizeof(off), "%u MIN", (unsigned)t3_scr_off_min(s_scr_off));
+    /* The accents of the lower rows also show the W, A and V colours of the theme */
+    draw_cfg_row(24, 36, "COLOR THEME", t3_theme_name(s_theme), rgb565(255, 96, 230), 1);
+    strip_clear(bg_main, 1); flush_strip(60, 1);
+    draw_cfg_row(61, 36, "HOME LAYOUT (TAP)", (s_home_layout == T3_HOME_BIG) ? "BIG" :
                  (s_home_layout == T3_HOME_HERO) ? "HERO" : "MIN / MAX", rgb565(56, 240, 120), 0);
-    strip_clear(bg_main, 4); flush_strip(126, 4);
-    draw_cfg_row(130, 48, "HOME UNITS (TAP)", s_units ? "ON" : "OFF", rgb565(255, 96, 230), 0);
-    strip_clear(bg_main, 4); flush_strip(178, 4);
-
-    /* Sample of the V / A / W colours */
-    static const char *const smp[3] = { "5.02V", "1.23A", "6.17W" };
-    const u16 col[3] = { rgb565(255, 190, 48), rgb565(46, 232, 255), rgb565(56, 240, 120) };
-    u16 bg_smp = rgb565(10, 18, 30);
-    u16 sep    = rgb565(38, 58, 86);
-    for (int sy = 182; sy < 216; sy += STRIP_H) {
-        int sh = (sy + STRIP_H <= 216) ? STRIP_H : (216 - sy);
-        strip_clear(bg_smp, sh);
-        if (sy == 182) strip_fill_rect(0, 0, DISP_W, 1, sh, sep);
-        for (int i = 0; i < 3; i++) {
-            strip_draw_str_xy(10 + i * 80, 189 - sy, sh, smp[i], col[i], 2, 3);
-        }
-        flush_strip(sy, sh);
-    }
-    strip_clear(bg_main, 2); flush_strip(216, 2);
+    strip_clear(bg_main, 1); flush_strip(97, 1);
+    draw_cfg_row(98, 36, "HOME UNITS (TAP)", s_units ? "ON" : "OFF", rgb565(56, 240, 120), 0);
+    strip_clear(bg_main, 1); flush_strip(134, 1);
+    draw_cfg_row(135, 36, "BRIGHTNESS", pct, rgb565(255, 190, 48), 1);
+    strip_clear(bg_main, 1); flush_strip(171, 1);
+    draw_cfg_row(172, 38, "SCREEN OFF AFTER", off, rgb565(46, 232, 255), 1);
 
     draw_footer("SET", "MENU", "HOME");
 }
@@ -4183,16 +4180,24 @@ static void handle_tap(int16_t x, int16_t y)
             }
         }
     } else if (s_page == PAGE_CFG_DISP) {
-        if (y >= 26 && y < 74) {
+        if (y >= 24 && y < 60) {
             /* [-] x<54, anywhere else = next theme */
             uint8_t t = s_theme;
             t = (x < 54) ? (uint8_t)((t + T3_THEME_COUNT - 1U) % T3_THEME_COUNT)
                          : (uint8_t)((t + 1U) % T3_THEME_COUNT);
             (void)t3_ui_set_theme(t, 1U);
-        } else if (y >= 78 && y < 126) {
+        } else if (y >= 61 && y < 97) {
             (void)t3_ui_set_home_layout(next_home_layout(), 1U);
-        } else if (y >= 130 && y < 178) {
+        } else if (y >= 98 && y < 134) {
             (void)t3_ui_set_units(s_units ? 0U : 1U, 1U);
+        } else if (y >= 135 && y < 171) {
+            /* [+] = brighter = lower index; stops at both ends */
+            uint8_t b = s_bright;
+            if (x < 54) b = (uint8_t)((b + 1U < T3_BRIGHT_COUNT) ? b + 1U : b);
+            else        b = (uint8_t)(b ? b - 1U : 0U);
+            (void)t3_ui_set_bright(b, 1U);
+        } else if (y >= 172 && y < 210) {
+            (void)t3_ui_set_scr_off((uint8_t)((s_scr_off + ((x < 54) ? T3_SCR_OFF_COUNT - 1U : 1U)) % T3_SCR_OFF_COUNT), 1U);
         }
     } else if (s_page == PAGE_CFG_AUD) {
         t3_mic_state_t mic;
@@ -4402,6 +4407,42 @@ static void on_blocked_input(void)
     t3_sampler_lock_on_blocked_input();
 }
 
+#define SCR_WAKE_RELEASE_MS 100U /* the waking touch or key is over once nothing is pressed this long */
+
+static void scr_wake(void)
+{
+    s_scr_active_ms = (uint32_t)jiffies_msec();
+    s_scr_dark      = 0U;
+}
+
+/* Display off time and brightness. Returns 1 while the input that woke the display is still down:
+ * it must do nothing else. */
+static uint8_t scr_step(uint8_t input, uint8_t keep_on)
+{
+    static uint8_t  s_waking  = 0U;
+    static uint8_t  s_applied = 0U;
+    static uint32_t s_input_ms;
+    const uint32_t now    = (uint32_t)jiffies_msec();
+    const uint32_t off_ms = (uint32_t)t3_scr_off_min(s_scr_off) * 60000U;
+
+    if (input) s_input_ms = now;
+    if (input || keep_on) {
+        if (s_scr_dark && input) s_waking = 1U;
+        scr_wake();
+    } else if (off_ms && (uint32_t)(now - s_scr_active_ms) >= off_ms) {
+        s_scr_dark = 1U;
+    }
+    if (s_waking && (uint32_t)(now - s_input_ms) >= SCR_WAKE_RELEASE_MS) s_waking = 0U;
+
+    const uint8_t pct = s_scr_dark ? 0U : t3_bright_pct(s_bright);
+    if (s_bl_restore || pct != s_applied) {
+        s_bl_restore = 0U;
+        s_applied    = pct;
+        t3_bsp_backlight_set(pct);
+    }
+    return s_waking;
+}
+
 static __attribute__((noinline)) void poll_inputs(void)
 {
     /* 1. Hardware CST816D touch (D12 local lockout gated; DISPlay:TEXT ACK, C2 advisory dismiss,
@@ -4409,6 +4450,13 @@ static __attribute__((noinline)) void poll_inputs(void)
     s16 rx = 0, ry = 0;
     u8 pressed = 0;
     t3_bsp_get_touch(&rx, &ry, &pressed);
+    u32 keys = t3_bsp_scan_keys();
+    if (scr_step((pressed || keys) ? 1U : 0U,
+                 (s_pop_was_active || s_adv_was_active || s_zdlg.active || s_ota_committing_ui) ? 1U : 0U)) {
+        if (keys == 3U) handle_key_event(3U, 1U); /* L+R always works */
+        pressed = 0U;
+        keys    = 0U;
+    }
     if (pressed) {
         int16_t lx = 0, ly = 0;
         map_touch_xy(rx, ry, s_rot_active, &lx, &ly);
@@ -4486,7 +4534,6 @@ static __attribute__((noinline)) void poll_inputs(void)
     /* 2. Physical keys (PB07 right, PA11 left): L+R UBOOT chord is never locked out;
      * single L/R keys are blocked while D12 lockout is active. */
     static u32 s_prev_keys = 0;
-    u32 keys = t3_bsp_scan_keys();
     u32 rising = keys & ~s_prev_keys;
     if (keys & s_prev_keys & (1U << 0)) {
         t3_zdlg_key_down(&s_zdlg, (uint32_t)jiffies_msec());
@@ -4511,6 +4558,7 @@ static __attribute__((noinline)) void poll_inputs(void)
     /* 3. Gated DIAGS synthetic input queue */
     diag_ev_t ev;
     while (diag_pop(&ev)) {
+        scr_wake();
         switch (ev.type) {
         case DIAG_EV_TAP:
             handle_tap(ev.x1, ev.y1);
@@ -4655,7 +4703,7 @@ static __attribute__((noinline)) void ui_task(void *priv)
     os_sem_create(&s_lcd_done_sem, 0);
     dbi_var.dbi_callback = lcd_dma_done_cb;
     s_lcd_sem_ready = 1U;
-    t3_bsp_backlight_set(100); /* P2-02: 100% DC eliminates 10/20 kHz MCPWM rail coupling into mic ADC */
+    s_bl_restore = 1U; /* P2-02: the default of 100% is DC; less is PWM, which couples 10/20 kHz into the mic ADC */
     apply_lcd_rotation(0);
 
     uint32_t tick = 0;
@@ -4723,6 +4771,8 @@ static __attribute__((noinline)) void ui_task(void *priv)
 
         if (s_ota_committing_ui) {
             if (!s_ota_painted_once) {
+                scr_wake();
+                (void)scr_step(0U, 1U);
                 ui_paint_ota_committing();
                 s_ota_painted_once = 1U;
                 s_ota_painted_ack = 1U;
@@ -4972,6 +5022,33 @@ int t3_ui_set_units(uint8_t on, uint8_t src)
 uint8_t t3_ui_get_units(void)
 {
     return s_units;
+}
+
+int t3_ui_set_scr_off(uint8_t idx, uint8_t src)
+{
+    if (idx >= T3_SCR_OFF_COUNT) return -1;
+    return style_apply(&s_scr_off, idx, "CFG_SCROFF", src);
+}
+
+uint8_t t3_ui_get_scr_off(void)
+{
+    return s_scr_off;
+}
+
+int t3_ui_set_bright(uint8_t idx, uint8_t src)
+{
+    if (idx >= T3_BRIGHT_COUNT) return -1;
+    return style_apply(&s_bright, idx, "CFG_BRIGHT", src);
+}
+
+uint8_t t3_ui_get_bright(void)
+{
+    return s_bright;
+}
+
+void t3_ui_restore_backlight(void)
+{
+    s_bl_restore = 1U;
 }
 
 uint8_t t3_ui_is_rec_armed(uint32_t *rem_sec)
