@@ -237,6 +237,7 @@ typedef struct {
     uint8_t            theme;
     uint8_t            units;
     uint8_t            bright;
+    uint8_t            scr_off;
     t3_time_state_t    time_st;
     uint32_t           now_raw_ms;
     t3_evlog_t         evlog;
@@ -1075,6 +1076,8 @@ static int mock_get_theme(void *ctx, uint8_t *theme) { *theme = ((mock_state_t *
 static int mock_set_units(void *ctx, uint8_t on) { ((mock_state_t *)ctx)->units = on; return 0; }
 static int mock_set_bright(void *ctx, uint8_t pct) { if (!t3_bright_ok(pct)) return -1; ((mock_state_t *)ctx)->bright = pct; return 0; }
 static int mock_get_bright(void *ctx, uint8_t *pct) { *pct = ((mock_state_t *)ctx)->bright; return 0; }
+static int mock_set_scr_off(void *ctx, uint8_t idx) { assert(idx < T3_SCR_OFF_COUNT); ((mock_state_t *)ctx)->scr_off = idx; return 0; }
+static int mock_get_scr_off(void *ctx, uint8_t *idx) { *idx = ((mock_state_t *)ctx)->scr_off; return 0; }
 static int mock_get_units(void *ctx, uint8_t *on) { *on = ((mock_state_t *)ctx)->units; return 0; }
 
 static int mock_diag_i2c_scan(void *ctx, uint8_t bus, char *buf, size_t cap)
@@ -1699,6 +1702,8 @@ static const t3_meas_ops_t s_mock_ops = {
     .get_units            = mock_get_units,
     .set_bright           = mock_set_bright,
     .get_bright           = mock_get_bright,
+    .set_scr_off          = mock_set_scr_off,
+    .get_scr_off          = mock_get_scr_off,
     .fs_get_status        = mock_fs_get_status,
     .fs_catalog           = mock_fs_catalog,
     .fs_read_hex          = mock_fs_read_hex,
@@ -6930,6 +6935,30 @@ int main(int argc, char **argv)
                 send_and_expect(&ch, &cap, "DISP:BRIG 101\n", "");
                 send_and_expect(&ch, &cap, "SYST:ERR?\n", "-222,\"Data out of range\"\n");
                 send_and_expect(&ch, &cap, "DISP:BRIG?\n", "50\n");
+
+                /* Screen off time */
+                send_and_expect(&ch, &cap, "DISP:TIM?\n", "0\n");
+                for (uint8_t i = 0U; i < T3_SCR_OFF_COUNT; i++) {
+                    char cmd[32], want_min[8];
+                    snprintf(cmd, sizeof(cmd), "DISPlay:TIMeout %u\n", (unsigned)t3_scr_off_min(i));
+                    snprintf(want_min, sizeof(want_min), "%u\n", (unsigned)t3_scr_off_min(i));
+                    send_and_expect(&ch, &cap, cmd, "");
+                    assert(mock.scr_off == i);
+                    send_and_expect(&ch, &cap, "DISP:TIM?\n", want_min);
+                }
+                send_and_expect(&ch, &cap, "*RST\n", "");
+                send_and_expect(&ch, &cap, "DISP:TIM?\n", "30\n");
+                send_and_expect(&ch, &cap, "DISP:TIM DEF\n", "");
+                send_and_expect(&ch, &cap, "DISP:TIM?\n", "0\n");
+                send_and_expect(&ch, &cap, "DISP:TIM MAX\n", "");
+                send_and_expect(&ch, &cap, "SYST:ERR?\n", "0,\"No error\"\n");
+                send_and_expect(&ch, &cap, "DISP:TIM 3\n", "");
+                send_and_expect(&ch, &cap, "SYST:ERR?\n", "-224,\"Illegal parameter value\"\n");
+                send_and_expect(&ch, &cap, "DISP:TIM 31\n", "");
+                send_and_expect(&ch, &cap, "SYST:ERR?\n", "-222,\"Data out of range\"\n");
+                send_and_expect(&ch, &cap, "DISP:TIM -1\n", "");
+                send_and_expect(&ch, &cap, "SYST:ERR?\n", "-222,\"Data out of range\"\n");
+                send_and_expect(&ch, &cap, "DISP:TIM?\n", "30\n");
 
                 /* Invalid tokens rejected with -224 */
                 send_and_expect(&ch, &cap, "DISP:HOME MINMA\n", "");
