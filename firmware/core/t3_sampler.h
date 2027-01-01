@@ -12,6 +12,7 @@
 #include "t3_mic.h"
 #include "graph_cascade.h"
 #include "t3_ota.h"
+#include "t3_ble_pair.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -183,6 +184,17 @@ int     t3_sampler_ble_acl_on_connect(uint8_t addr_type, const uint8_t peer_le6[
 void    t3_sampler_ble_acl_on_disconnect(void);
 uint8_t t3_sampler_ble_acl_is_enabled(void);
 void    t3_sampler_ble_acl_clear_local(void);
+
+/* Pairing requirement (t3_ble_pair.h): stack callbacks, screen, and the t3_scpi task */
+void    t3_sampler_ble_pair_on_connect(void);
+void    t3_sampler_ble_pair_on_disconnect(void);
+void    t3_sampler_ble_pair_on_encrypt(uint8_t status, uint8_t enabled);
+int     t3_sampler_ble_pair_on_request(void);   /* 1 = confirm the new pairing, 0 = don't */
+uint8_t t3_sampler_ble_pair_ready(void);        /* setting loaded after power on */
+uint8_t t3_sampler_ble_pair_allowed(void);      /* 1 = the connected client may use the meter */
+void    t3_sampler_ble_pair_get_view(t3_ble_pair_view_t *out);
+void    t3_sampler_ble_pair_request(uint8_t req); /* T3_BLE_PAIR_REQ_* */
+int     t3_sampler_ble_pair_poll(void);         /* 1 = disconnect the client */
 
 #ifdef __cplusplus
 }

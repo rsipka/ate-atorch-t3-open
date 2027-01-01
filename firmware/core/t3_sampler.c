@@ -460,6 +460,24 @@ static const t3_ble_acl_ops_t s_acl_ops = {
     .fs_lock   = acl_fs_lock_cb,
     .fs_unlock = acl_fs_unlock_cb,
 };
+/* Closed Bluetooth library: list of paired devices, kept in the SDK's own flash area */
+extern bool ble_list_clear_all(void);
+extern u16  ble_list_get_count(void);
+static spinlock_t        s_pair_lock;
+static t3_ble_pair_t     s_ble_pair;
+static uint8_t           s_pair_init = 0U;
+static void pair_lock_cb(void *ctx)       { (void)ctx; spin_lock(&s_pair_lock); }
+static void pair_unlock_cb(void *ctx)     { (void)ctx; spin_unlock(&s_pair_lock); }
+static int  pair_forget_cb(void *ctx)     { (void)ctx; (void)ble_list_clear_all(); return ble_list_get_count() ? -1 : 0; }
+static uint16_t pair_count_cb(void *ctx)  { (void)ctx; return ble_list_get_count(); }
+static const t3_ble_pair_ops_t s_pair_ops = {
+    .lock       = pair_lock_cb,
+    .unlock     = pair_unlock_cb,
+    .fs_lock    = acl_fs_lock_cb,
+    .fs_unlock  = acl_fs_unlock_cb,
+    .forget_all = pair_forget_cb,
+    .count      = pair_count_cb,
+};
 static spinlock_t        s_fs_lock;
 static t3_fs_engine_t    s_fs;
 static volatile uint8_t  s_fs_ready = 0U;
@@ -1654,6 +1672,9 @@ int t3_sampler_start(void)
     s_fs_ready = 1U;
     t3_ble_acl_init(&s_ble_acl, &s_fs, &s_acl_ops, NULL);
     s_acl_ready = 1U;
+    spin_lock_init(&s_pair_lock);
+    t3_ble_pair_init(&s_ble_pair, &s_fs, &s_pair_ops, NULL);
+    s_pair_init = 1U;
     (void)t3_help_init(help_diag_cb, help_lock_cb, help_unlock_cb, &s_help_mutex);
     os_sem_create(&s_sampler_sem, 0);
     return task_create(sampler_task_entry, NULL, "t3_sampler");
@@ -1668,6 +1689,9 @@ void t3_sampler_fs_boot_init(void)
     os_mutex_post(&s_fs_mutex);
     if (s_acl_ready && s_fs.mounted) {
         (void)t3_ble_acl_load(&s_ble_acl);
+    }
+    if (t3_ble_pair_load(&s_ble_pair) != 0) {
+        t3_sampler_log_event(T3_EVSEV_WARN, T3_EVSRC_SYS, "BLE_PAIR_CFG", (int32_t)t3_ble_pair_allowed(&s_ble_pair), 0);
     }
     if (s_fs.mounted) {
         t3_ui_cfg_t cfg;
@@ -1729,6 +1753,41 @@ void t3_sampler_ble_acl_clear_local(void)
     (void)t3_ble_acl_clear(&s_ble_acl);
     t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "BLE_ACL_CLR", 0, 1);
 }
+
+/* Before the sampler has started: nothing is required and nobody can pair */
+void t3_sampler_ble_pair_on_connect(void)    { if (s_pair_init) t3_ble_pair_on_connect(&s_ble_pair, t3_now_ms()); }
+void t3_sampler_ble_pair_on_disconnect(void) { if (s_pair_init) t3_ble_pair_on_disconnect(&s_ble_pair); }
+uint8_t t3_sampler_ble_pair_ready(void)      { return (s_pair_init && t3_ble_pair_ready(&s_ble_pair)) ? 1U : 0U; }
+uint8_t t3_sampler_ble_pair_allowed(void)    { return s_pair_init ? t3_ble_pair_allowed(&s_ble_pair) : 1U; }
+
+void t3_sampler_ble_pair_on_encrypt(uint8_t status, uint8_t enabled)
+{
+    if (!s_pair_init) return;
+    t3_ble_pair_on_encrypt(&s_ble_pair, status, enabled);
+    t3_sampler_log_event(status ? T3_EVSEV_WARN : T3_EVSEV_INFO, T3_EVSRC_SYS, "BLE_ENC", (int32_t)enabled, (int32_t)status);
+}
+
+int t3_sampler_ble_pair_on_request(void)
+{
+    int ok = s_pair_init ? t3_ble_pair_on_request(&s_ble_pair, t3_now_ms()) : 0;
+    t3_sampler_log_event(ok ? T3_EVSEV_NOTICE : T3_EVSEV_WARN, T3_EVSRC_SYS, ok ? "BLE_PAIR" : "BLE_PAIR_DENY", 0, 0);
+    return ok;
+}
+
+void t3_sampler_ble_pair_get_view(t3_ble_pair_view_t *out)
+{
+    if (s_pair_init) t3_ble_pair_get_view(&s_ble_pair, t3_now_ms(), out);
+    else memset(out, 0, sizeof(*out));
+}
+
+void t3_sampler_ble_pair_request(uint8_t req)
+{
+    if (!s_pair_init) return;
+    t3_ble_pair_request(&s_ble_pair, req);
+    t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "BLE_PAIR_SET", (int32_t)req, 1);
+}
+
+int t3_sampler_ble_pair_poll(void) { return s_pair_init ? t3_ble_pair_poll(&s_ble_pair, t3_now_ms()) : 0; }
 
 void t3_sampler_fs_flush_tick(uint32_t now_ms)
 {
@@ -4590,6 +4649,12 @@ static int ops_ble_peer_q(void *ctx, char *buf, size_t cap)
     return s_acl_ready ? t3_ble_acl_get_peer(&s_ble_acl, buf, cap) : -200;
 }
 
+static int ops_ble_pair_q(void *ctx, char *buf, size_t cap)
+{
+    (void)ctx;
+    return s_pair_init ? t3_ble_pair_get_status(&s_ble_pair, t3_now_ms(), buf, cap) : -200;
+}
+
 static int ops_ble_acl_q(void *ctx, char *buf, size_t cap)
 {
     (void)ctx;
@@ -4792,6 +4857,7 @@ static const t3_meas_ops_t s_sampler_ops = {
     .diag_crash_clear     = ops_diag_crash_clear,
     .ble_peer_q           = ops_ble_peer_q,
     .ble_acl_q            = ops_ble_acl_q,
+    .ble_pair_q           = ops_ble_pair_q,
     .ble_acl_add          = ops_ble_acl_add,
     .ble_acl_set_state    = ops_ble_acl_set_state,
     .ble_acl_clear        = ops_ble_acl_clear,

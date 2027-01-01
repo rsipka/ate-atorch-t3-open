@@ -1341,6 +1341,7 @@ typedef struct {
     int  (*ble_acl_add)(void *user_ctx, const char *arg);
     int  (*ble_acl_set_state)(void *user_ctx, uint8_t enable);
     int  (*ble_acl_clear)(void *user_ctx);
+    int  (*ble_pair_q)(void *user_ctx, char *buf, size_t cap); /* read only: changed on the meter */
 
     /* Phase G4: Read-only 500 Hz Raw Tier-1 trace export (TRACe:STATus?, TRACe:DATA?) */
     int  (*trace_get_status)(void *user_ctx, uint32_t *out_count, uint32_t *out_cap,

@@ -122,6 +122,7 @@ def sync_f1_sources() -> list[str]:
         REPO_ROOT / "firmware" / "core" / "t3_help.h",
         REPO_ROOT / "firmware" / "core" / "t3_ota.h",
         REPO_ROOT / "firmware" / "core" / "t3_ble_acl.h",
+        REPO_ROOT / "firmware" / "core" / "t3_ble_pair.h",
         REPO_ROOT / "firmware" / "core" / "t3_popup.h",
         REPO_ROOT / "firmware" / "core" / "t3_meas.h",
         REPO_ROOT / "firmware" / "core" / "t3_model.h",
@@ -192,6 +193,7 @@ def sync_f1_sources() -> list[str]:
         REPO_ROOT / "firmware" / "core" / "t3_help.c",
         REPO_ROOT / "firmware" / "core" / "t3_ota.c",
         REPO_ROOT / "firmware" / "core" / "t3_ble_acl.c",
+        REPO_ROOT / "firmware" / "core" / "t3_ble_pair.c",
         REPO_ROOT / "firmware" / "core" / "t3_popup.c",
         REPO_ROOT / "firmware" / "core" / "t3_sampler.c",
         REPO_ROOT / "firmware" / "proto" / "t3_scpi.c",
@@ -380,6 +382,29 @@ def main() -> int:
         "    0x0a, 0x00, 0x0a, 0x01, 0x6b, 0x00, 0x02, 0x29, 0x00, 0x00,\n\n"
     )
     txt = replace_once(txt, "    // END\n    0x00, 0x00,\n};", nus_att + "    // END\n    0x00, 0x00,\n};", "multi_protocol_main.c (NUS)")
+    txt = replace_once(
+        txt,
+        "static void multi_protocol_profile_init(void)\n{",
+        "extern void t3_ble_pair_install_sm(void);\n"
+        "extern void t3_ble_pair_install_gate(void *hdl);\n"
+        "extern void *rcsp_server_ble_hdl;\n\n"
+        "static void multi_protocol_profile_init(void)\n{",
+        "multi_protocol_main.c (pairing externs)",
+    )
+    txt = replace_once(
+        txt,
+        "    app_ble_init();\n",
+        "    t3_ble_pair_install_sm(); /* after app_ble_sm_init() */\n"
+        "    app_ble_init();\n",
+        "multi_protocol_main.c (pairing handler)",
+    )
+    txt = replace_once(
+        txt,
+        "    bt_rcsp_interface_init(rcsp_profile_data);\n",
+        "    bt_rcsp_interface_init(rcsp_profile_data);\n"
+        "    t3_ble_pair_install_gate(rcsp_server_ble_hdl);\n",
+        "multi_protocol_main.c (pairing write gate)",
+    )
     write_lf(p, txt)
 
     # 7. ble_rcsp_adv.c -> start from pristine .t3orig:
@@ -439,6 +464,7 @@ def main() -> int:
         "extern void t3_ble_scpi_on_can_send(void);\n"
         "extern int t3_ble_scpi_on_connect_ex(u16 con_handle, u8 addr_type, const u8 *peer_le6);\n"
         "extern void t3_ble_scpi_on_disconnect(void);\n"
+        "extern void t3_ble_scpi_on_encrypt(u8 status, u8 enabled);\n"
         "extern void t3_ble_scpi_on_mtu(u16 mtu);\n"
         "extern void t3_ble_scpi_on_cccd(u8 enabled);\n"
         "extern void t3_ble_scpi_on_log_cccd(u8 enabled);\n"
@@ -486,6 +512,13 @@ def main() -> int:
         '            log_info("HCI_EVENT_DISCONNECTION_COMPLETE: %0x\\n", packet[5]);\n'
         "            t3_ble_scpi_on_disconnect();",
         "ble_rcsp_server.c (disconnect)",
+    )
+    txt = replace_once(
+        txt,
+        "            u16 temp_con_handle = little_endian_read_16(packet, 3);\n",
+        "            u16 temp_con_handle = little_endian_read_16(packet, 3);\n"
+        "            t3_ble_scpi_on_encrypt(packet[2], packet[5]);\n",
+        "ble_rcsp_server.c (encryption change)",
     )
     txt = replace_once(
         txt,

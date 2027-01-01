@@ -29,6 +29,7 @@
 #include "t3_ota.h"
 #include "t3_model.h"
 #include "t3_ble_acl.h"
+#include "t3_ble_pair.h"
 #include "graph_cascade.h"
 #include "graph_view.h"
 #include "t3_ui_style.h"
@@ -2319,6 +2320,146 @@ static void ota_test_build_slot(uint8_t *slot_out, uint32_t *out_slot_len,
     }
     *out_slot_len = padded;
     free(plain);
+}
+
+static t3_ble_pair_t s_test_pair;
+static uint16_t s_pair_stored;
+static int      s_pair_clear_rc;
+static int      pair_test_forget(void *c) { (void)c; if (s_pair_clear_rc == 0) s_pair_stored = 0U; return s_pair_clear_rc; }
+static uint16_t pair_test_count(void *c)  { (void)c; return s_pair_stored; }
+static const t3_ble_pair_ops_t s_test_pair_ops = { .forget_all = pair_test_forget, .count = pair_test_count };
+static int test_pair_q(void *c, char *b, size_t n) { (void)c; return t3_ble_pair_get_status(&s_test_pair, 5000U, b, n); }
+
+/* Pairing requirement: fs is mounted, without /cfg/ble_pair.bin */
+static void test_ble_pair(t3_fs_engine_t *fs)
+{
+    t3_ble_pair_t *p = &s_test_pair;
+    t3_ble_pair_view_t v;
+    s_pair_stored = 0U;
+    s_pair_clear_rc = 0;
+
+    /* Not loaded yet: nobody pairs, SCPI stays usable */
+    t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+    t3_ble_pair_on_connect(p, 0U);
+    assert(t3_ble_pair_ready(p) == 0U && t3_ble_pair_on_request(p, 0U) == 0 && t3_ble_pair_allowed(p) == 1U);
+    assert(t3_ble_pair_poll(p, 0U) == 0 && t3_ble_pair_load(p) == 0 && t3_ble_pair_poll(p, 1U) == 1);
+    t3_ble_pair_on_disconnect(p);
+
+    /* Off by default: everything as before, also for a plain link that lasts */
+    assert(t3_ble_pair_load(p) == 0 && t3_ble_pair_ready(p) == 1U && p->require == 0U);
+    t3_ble_pair_on_connect(p, 0U);
+    assert(t3_ble_pair_allowed(p) == 1U && t3_ble_pair_poll(p, 10U * T3_BLE_PAIR_PLAIN_MS) == 0);
+    assert(t3_ble_pair_on_request(p, 0U) == 1);
+    t3_ble_pair_on_encrypt(p, 0U, 1U);
+    s_pair_stored = 3U;
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_WINDOW); /* no window without the requirement */
+    assert(t3_ble_pair_poll(p, 1000U) == 0);
+    t3_ble_pair_get_view(p, 1000U, &v);
+    assert(v.encrypted == 1U && v.count == 3U && v.window_s == 0U);
+
+    /* On: even the encrypted client is dropped once, old pairings go, window opens */
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_ON);
+    assert(t3_ble_pair_poll(p, 2000U) == 1 && t3_ble_pair_poll(p, 2001U) == 0);
+    assert(s_pair_stored == 0U && t3_ble_pair_allowed(p) == 0U);
+    t3_ble_pair_on_encrypt(p, 0U, 1U);
+    assert(t3_ble_pair_allowed(p) == 0U && t3_ble_pair_on_request(p, 2002U) == 0);
+    t3_ble_pair_on_disconnect(p);
+    t3_ble_pair_get_view(p, 2000U, &v);
+    assert(v.require == 1U && v.window_s == 60U && v.connected == 0U && v.encrypted == 0U);
+
+    /* Pair inside the window: plain = blocked, encrypted = allowed, and the window closes */
+    t3_ble_pair_on_connect(p, 3000U);
+    assert(t3_ble_pair_allowed(p) == 0U && t3_ble_pair_on_request(p, 3000U) == 1 && t3_ble_pair_allowed(p) == 0U);
+    t3_ble_pair_on_encrypt(p, 5U, 0U);
+    assert(t3_ble_pair_allowed(p) == 0U);
+    t3_ble_pair_on_encrypt(p, 0U, 1U);
+    s_pair_stored = 1U;
+    assert(t3_ble_pair_allowed(p) == 1U && t3_ble_pair_poll(p, 3000U + 2U * T3_BLE_PAIR_PLAIN_MS) == 0);
+    t3_ble_pair_get_view(p, 3001U, &v);
+    assert(v.window_s == 0U && v.result == T3_BLE_PAIR_RES_PAIRED && v.count == 1U);
+    t3_ble_pair_on_encrypt(p, 0U, 0U); /* encryption switched off */
+    assert(t3_ble_pair_allowed(p) == 0U);
+    t3_ble_pair_on_disconnect(p);
+
+    /* Power cycle: still required. A known device encrypts without pairing again. */
+    t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+    assert(t3_ble_pair_load(p) == 0 && p->require == 1U);
+    t3_ble_pair_on_connect(p, 0U);
+    t3_ble_pair_on_encrypt(p, 0U, 1U);
+    assert(t3_ble_pair_allowed(p) == 1U);
+    t3_ble_pair_on_disconnect(p);
+
+    /* Stranger outside the window: refused, never trusted on this link, dropped */
+    t3_ble_pair_on_connect(p, 100U);
+    assert(t3_ble_pair_on_request(p, 100U) == 0);
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_WINDOW);
+    assert(t3_ble_pair_poll(p, 101U) == 1 && t3_ble_pair_on_request(p, 102U) == 0);
+    t3_ble_pair_on_encrypt(p, 0U, 1U);
+    assert(t3_ble_pair_allowed(p) == 0U);
+    t3_ble_pair_on_disconnect(p);
+    /* Window: open until just before 60 s, then closed; a second request closes it early */
+    assert(t3_ble_pair_poll(p, 101U + T3_BLE_PAIR_WINDOW_MS - 1U) == 0);
+    t3_ble_pair_get_view(p, 101U + T3_BLE_PAIR_WINDOW_MS - 1U, &v);
+    assert(v.window_s == 1U);
+    t3_ble_pair_on_connect(p, 101U + T3_BLE_PAIR_WINDOW_MS);
+    assert(t3_ble_pair_on_request(p, 101U + T3_BLE_PAIR_WINDOW_MS) == 0);
+    t3_ble_pair_on_disconnect(p);
+    (void)t3_ble_pair_poll(p, 101U + T3_BLE_PAIR_WINDOW_MS);
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_WINDOW);
+    (void)t3_ble_pair_poll(p, 0xFFFFFF00U); /* clock wraps inside the window */
+    t3_ble_pair_get_view(p, 0x00000100U, &v);
+    assert(v.window_s == 60U);
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_WINDOW);
+    (void)t3_ble_pair_poll(p, 0x00000100U);
+    t3_ble_pair_get_view(p, 0x00000100U, &v);
+    assert(v.window_s == 0U && v.refused == 3U);
+
+    /* A client that never encrypts doesn't keep the only connection */
+    t3_ble_pair_on_connect(p, 1000U);
+    assert(t3_ble_pair_poll(p, 1000U + T3_BLE_PAIR_PLAIN_MS - 1U) == 0);
+    assert(t3_ble_pair_poll(p, 1000U + T3_BLE_PAIR_PLAIN_MS) == 1);
+    t3_ble_pair_on_disconnect(p);
+
+    /* Forget all: drops the client, stays required */
+    t3_ble_pair_on_connect(p, 0U);
+    t3_ble_pair_on_encrypt(p, 0U, 1U);
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_FORGET);
+    assert(t3_ble_pair_poll(p, 1U) == 1 && s_pair_stored == 0U && t3_ble_pair_allowed(p) == 0U && p->require == 1U);
+    t3_ble_pair_on_disconnect(p);
+
+    /* Off is saved too */
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_OFF);
+    assert(t3_ble_pair_poll(p, 2U) == 0);
+    t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+    assert(t3_ble_pair_load(p) == 0 && p->require == 0U);
+
+    /* Old pairings that cannot be removed: not switched on */
+    s_pair_clear_rc = -1;
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_ON);
+    (void)t3_ble_pair_poll(p, 3U);
+    assert(p->require == 0U && p->result == T3_BLE_PAIR_RES_CLEAR_FAIL);
+    s_pair_clear_rc = 0;
+
+    /* Setting that cannot be saved: on until power off, and says so */
+    fs->mounted = 0U;
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_ON);
+    (void)t3_ble_pair_poll(p, 4U);
+    assert(p->require == 1U && p->result == T3_BLE_PAIR_RES_SAVE_FAIL);
+    fs->mounted = 1U;
+
+    /* Damaged or short file: on */
+    for (unsigned len = 0U; len <= T3_BLE_PAIR_REC_BYTES; len += T3_BLE_PAIR_REC_BYTES) {
+        static const uint8_t junk[T3_BLE_PAIR_REC_BYTES] = { 'T', '3', 'B', 'P', 1U, 0U };
+        lfs_file_t f;
+        assert(lfs_file_opencfg(&fs->lfs, &f, T3_BLE_PAIR_CFG_PATH, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC, &fs->fcfg) == 0);
+        assert(lfs_file_write(&fs->lfs, &f, junk, len) == (lfs_ssize_t)len);
+        assert(lfs_file_close(&fs->lfs, &f) == 0);
+        t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+        assert(t3_ble_pair_load(p) == -1 && p->require == 1U);
+    }
+    assert(lfs_remove(&fs->lfs, T3_BLE_PAIR_CFG_PATH) == 0);
+    t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+    assert(t3_ble_pair_load(p) == 0);
 }
 
 static t3_ble_acl_t s_test_acl;
@@ -8366,7 +8507,11 @@ int main(int argc, char **argv)
         t3_ble_acl_init(&s_test_acl, &s_osim.fs, NULL, NULL);
         assert(t3_ble_acl_load(&s_test_acl) == 0);
 
+        test_ble_pair(&s_osim.fs);
+        g_pass++;
+
         t3_meas_ops_t acl_ops = s_mock_ops;
+        acl_ops.ble_pair_q = test_pair_q;
         s_osim.diag_unlocked = 0U;
         acl_ops.diag_set_unlocked = ota_scpi_diag_set;
         acl_ops.diag_get_unlocked = ota_scpi_diag_get;
@@ -8391,6 +8536,13 @@ int main(int argc, char **argv)
         send_and_expect(&ach, &acap, "SYST:COMM:BLE:PEER?\n", "\"NONE\",-1\n");
         send_and_expect(&ach, &acap, "SYST:COMM:BLE:ACL?\n",
                         "STATE=0,COUNT=0,DENIED=0,PEER=\"NONE\",LIST=\"\"\n");
+
+        /* Pairing requirement: readable, and there is no command to change it */
+        send_and_expect(&ach, &acap, "SYST:COMM:BLE:PAIR?\n", "STATE=0,OPEN=0,COUNT=0,ENC=0,REFUSED=0\n");
+        send_and_expect(&ach, &acap, "SYST:COMM:BLE:PAIR ON\n", "");
+        cap_clear(&acap);
+        t3_scpi_chan_feed(&ach, (const uint8_t *)"SYST:ERR?\n", 10);
+        assert(acap.buf[0] == '-');
 
         /* 2. Mutations locked when SYST:DIAG OFF */
         send_and_expect(&ach, &acap, "SYST:COMM:BLE:ACL:ADD \"11:22:33:44:55:66\"\n", "");

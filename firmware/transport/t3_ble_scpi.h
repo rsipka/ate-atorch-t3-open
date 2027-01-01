@@ -23,6 +23,12 @@ int t3_ble_scpi_get_link_info(t3_ble_link_info_t *out);
 void t3_ble_scpi_on_connect(uint16_t con_handle);
 int  t3_ble_scpi_on_connect_ex(uint16_t con_handle, uint8_t addr_type, const uint8_t peer_le6[6]);
 void t3_ble_scpi_on_disconnect(void);
+void t3_ble_scpi_on_encrypt(uint8_t status, uint8_t enabled);
+
+/* Called by SDK multi_protocol_main.c while Bluetooth starts */
+void t3_ble_pair_install_sm(void);
+void t3_ble_pair_install_gate(void *hdl);
+
 void t3_ble_scpi_on_mtu(uint16_t mtu);
 void t3_ble_scpi_on_cccd(uint8_t enabled);
 void t3_ble_scpi_on_log_cccd(uint8_t enabled);

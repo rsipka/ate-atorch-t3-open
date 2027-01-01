@@ -25,6 +25,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `BRIGHTNESS` `10` to `100 %` in steps of `10` (default `50 %`; it was fixed at `100 %`), and `SCREEN OFF AFTER` never (default), `1`, `2`, `5`, `10`, or `30` minutes without touch or key. Measuring continues while the screen is dark. The touch or key press that wakes it does nothing else; popups, advisories, and firmware installation wake it too.
   - Saved in `/cfg/ui.bin` in bits that were `0` before. Firmware without these settings falls back to its default display settings if either is changed from its default.
   - The `CFG_DISP` rows are `36 px` high now; the `V` / `A` / `W` colour sample is gone.
+- **Bluetooth Pairing (`SETTINGS` → `BLE`, `SYSTem:COMMunicate:BLE:PAIR?`; `firmware/core/t3_ble_pair.{h,c}`, `firmware/transport/t3_ble_scpi.c`, `scripts/apply_f1_overlay.py`):**
+  - `REQUIRE PAIRING` (default `OFF`, saved in `/cfg/ble_pair.bin`): only paired devices can use the meter over Bluetooth, and the link is encrypted. `PAIR NEW DEVICE` opens pairing for 60 seconds; `FORGET ALL DEVICES` removes all pairings. Can be changed only on the meter, not over SCPI or with `DIAG:TOUCh:TAP`.
+  - `DIAGNOSTICS` in `SETTINGS` is now the left half of its row (`DIAG`).
 
 ---
 

@@ -104,6 +104,7 @@ typedef enum {
     PAGE_HELP_TOPIC,
     PAGE_SETTINGS,
     PAGE_DIAG,
+    PAGE_CFG_BLE,
     PAGE_COUNT
 } ui_page_t;
 
@@ -111,7 +112,7 @@ static const char * const s_page_names[PAGE_COUNT] = {
     "HOME", "MENU", "GRAPHS", "VIBMENU", "GRAPH_VI", "GRAPH_VP", "GRAPH_IP",
     "GRAPH_USB", "GRAPH_RIPP", "GRAPH_VIB", "ATT", "GRAPH_MIC", "SPEC",
     "CFG_VIB", "CFG_MIC", "CFG_AUD", "CFG_DISP", "BARO", "ABOUT", "HELP", "HELP_TOPIC",
-    "SETTINGS", "DIAG"
+    "SETTINGS", "DIAG", "CFG_BLE"
 };
 
 static u16 s_strip[DISP_W * STRIP_H] __attribute__((aligned(4)));
@@ -3254,6 +3255,98 @@ static __attribute__((noinline)) void render_cfg_disp(const t3_meas_snapshot_t *
     draw_footer("SET", "MENU", "HOME");
 }
 
+/* --- Page: CFG_BLE (Require Pairing, Pair New Device, Forget All Devices, Connection) --- */
+
+#define BLE_ASK_MS 4000U /* second tap */
+enum { BLE_ASK_NONE = 0, BLE_ASK_OFF, BLE_ASK_FORGET };
+static uint8_t  s_ble_ask    = BLE_ASK_NONE;
+static uint32_t s_ble_ask_ms = 0U;
+static uint8_t  s_tap_remote = 0U; /* handling a DIAG:TOUCh:TAP */
+
+static uint8_t ble_ask(void)
+{
+    if (s_ble_ask && (uint32_t)((uint32_t)jiffies_msec() - s_ble_ask_ms) >= BLE_ASK_MS) s_ble_ask = BLE_ASK_NONE;
+    return s_ble_ask;
+}
+
+static __attribute__((noinline)) void render_cfg_ble(const t3_meas_snapshot_t *snap, const t3_ble_link_info_t *ble, int force_full)
+{
+    t3_ble_pair_view_t v;
+    t3_sampler_ble_pair_get_view(&v);
+    uint8_t ask = ble_ask();
+    uint64_t bsig = ((uint64_t)(s_rot_active & 0x1FFU)) |
+                    ((uint64_t)v.require << 9) |
+                    ((uint64_t)v.connected << 10) |
+                    ((uint64_t)v.encrypted << 11) |
+                    ((uint64_t)(v.result & 3U) << 12) |
+                    ((uint64_t)ask << 14) |
+                    ((uint64_t)(v.window_s & 0xFFU) << 16) |
+                    ((uint64_t)(v.count & 0xFFU) << 24);
+    t3_ui_dirty_t d = t3_ui_cache_eval(&s_ui_cache, (uint8_t)PAGE_CFG_BLE,
+                                       ui_top_sig(snap, ble), bsig, 0ULL, force_full);
+
+    if (d.draw_top) {
+        draw_top_bar_ext("BLE", "CFG", snap, ble);
+    }
+    if (!d.draw_body && !d.draw_dyn) return;
+
+    u16 bg_main = rgb565(0, 0, 0), green = rgb565(56, 240, 120), amber = rgb565(255, 190, 48);
+    u16 grey = rgb565(180, 195, 215), red = rgb565(255, 72, 72);
+    char val[20];
+
+    draw_cfg_row(24, 46, "REQUIRE PAIRING (TAP)",
+                 (ask == BLE_ASK_OFF) ? "TAP AGAIN: OFF" :
+                 (v.result == T3_BLE_PAIR_RES_SAVE_FAIL) ? (v.require ? "ON, NOT SAVED" : "OFF, NOT SAVED") :
+                 v.require ? "ON" : "OFF",
+                 (ask == BLE_ASK_OFF || v.result == T3_BLE_PAIR_RES_SAVE_FAIL) ? amber : v.require ? green : grey, 0);
+    strip_clear(bg_main, 1); flush_strip(70, 1);
+
+    if (v.window_s) snprintf(val, sizeof(val), "OPEN %u S", (unsigned)v.window_s);
+    draw_cfg_row(71, 46, "PAIR NEW DEVICE (TAP)",
+                 !v.require ? "ALWAYS OPEN" : v.window_s ? val :
+                 (v.result == T3_BLE_PAIR_RES_PAIRED) ? "PAIRED" : "CLOSED",
+                 !v.require ? grey : v.window_s ? amber : (v.result == T3_BLE_PAIR_RES_PAIRED) ? green : grey, 0);
+    strip_clear(bg_main, 1); flush_strip(117, 1);
+
+    if (v.count) snprintf(val, sizeof(val), "%u STORED", (unsigned)v.count);
+    draw_cfg_row(118, 46, "FORGET ALL DEVICES (TAP)",
+                 (ask == BLE_ASK_FORGET) ? "TAP AGAIN" :
+                 (v.result == T3_BLE_PAIR_RES_CLEAR_FAIL) ? "FAILED" : v.count ? val : "NONE STORED",
+                 (v.result == T3_BLE_PAIR_RES_CLEAR_FAIL) ? red : (ask == BLE_ASK_FORGET) ? amber : rgb565(46, 232, 255), 0);
+    strip_clear(bg_main, 1); flush_strip(164, 1);
+
+    draw_cfg_row(165, 46, "CONNECTION", !v.connected ? "NONE" : v.encrypted ? "ENCRYPTED" : "NOT ENCRYPTED",
+                 !v.connected ? grey : v.encrypted ? green : amber, 0);
+
+    draw_footer("SET", "MENU", "HOME");
+}
+
+static void cfg_ble_tap(int16_t y)
+{
+    /* A remote client must not be able to let itself in */
+    if (s_tap_remote) return;
+    t3_ble_pair_view_t v;
+    t3_sampler_ble_pair_get_view(&v);
+    uint8_t asked = ble_ask();
+    s_ble_ask = BLE_ASK_NONE;
+    if (y >= 24 && y < 70) {
+        if (!v.require) {
+            t3_sampler_ble_pair_request(T3_BLE_PAIR_REQ_ON);
+        } else if (asked == BLE_ASK_OFF) {
+            t3_sampler_ble_pair_request(T3_BLE_PAIR_REQ_OFF);
+        } else {
+            s_ble_ask = BLE_ASK_OFF;
+        }
+    } else if (y >= 71 && y < 117) {
+        if (v.require) t3_sampler_ble_pair_request(T3_BLE_PAIR_REQ_WINDOW);
+    } else if (y >= 118 && y < 164) {
+        if (asked == BLE_ASK_FORGET) t3_sampler_ble_pair_request(T3_BLE_PAIR_REQ_FORGET);
+        else s_ble_ask = BLE_ASK_FORGET;
+    }
+    s_ble_ask_ms = (uint32_t)jiffies_msec();
+    s_need_redraw = 1;
+}
+
 /* --- Page: BARO / ALTIMETER --- */
 
 static __attribute__((noinline)) void render_baro(const t3_meas_snapshot_t *snap, const t3_ble_link_info_t *ble)
@@ -3897,6 +3990,8 @@ static __attribute__((noinline)) void render_settings(const t3_meas_snapshot_t *
     uint32_t ota_rem = 0U;
     uint8_t ota_armed = t3_ui_is_ota_armed(&ota_rem);
     uint8_t acl_esc = (t3_sampler_ble_acl_is_enabled() && !ble->connected) ? 1U : 0U;
+    t3_ble_pair_view_t pv;
+    t3_sampler_ble_pair_get_view(&pv);
     uint8_t i_rev = t3_sampler_get_curr_reverse();
     uint8_t i_rev_auto = (t3_sampler_get_curr_rev_mode() == T3_I_REV_AUTO) ? 1U : 0U;
     uint8_t i_rev_unk = (T3_MODEL_BARO_SETS_DIR && i_rev_auto && t3_sampler_get_board() == T3_BOARD_UNKNOWN) ? 1U : 0U;
@@ -3907,7 +4002,8 @@ static __attribute__((noinline)) void render_settings(const t3_meas_snapshot_t *
                     ((uint64_t)acl_esc << 49) |
                     ((uint64_t)i_rev << 50) |
                     ((uint64_t)i_rev_auto << 51) |
-                    ((uint64_t)i_rev_unk << 52);
+                    ((uint64_t)i_rev_unk << 52) |
+                    ((uint64_t)pv.require << 53);
     t3_ui_dirty_t d = t3_ui_cache_eval(&s_ui_cache, (uint8_t)PAGE_SETTINGS,
                                        ui_top_sig(snap, ble), bsig,
                                        ota_armed ? (uint64_t)ota_rem : 0ULL, force_full);
@@ -3941,7 +4037,9 @@ static __attribute__((noinline)) void render_settings(const t3_meas_snapshot_t *
     } else {
         draw_compact_card(150, "OTA ARM", "DISARMED (TAP 5M ARM)", rgb565(180, 195, 215));
     }
-    draw_compact_card(182, "DIAGNOSTICS",  "BLE, HEAP, SENSORS, TIMING", rgb565(255, 72, 72));
+    draw_compact_card_pair(182, "DIAG", "HEAP, SENSORS", rgb565(255, 72, 72),
+                                "BLE", pv.require ? "PAIRING: ON" : "PAIRING: OFF",
+                                pv.require ? rgb565(56, 240, 120) : rgb565(180, 195, 215));
     draw_footer("MENU", "HOME", "NEXT");
 }
 
@@ -4469,7 +4567,7 @@ static void handle_tap(int16_t x, int16_t y)
             if (zone == 0) set_page(PAGE_SPEC);
             else if (zone == 1) set_page(PAGE_CFG_MIC);
             else set_page(PAGE_MENU);
-        } else if (s_page == PAGE_CFG_DISP) {
+        } else if (s_page == PAGE_CFG_DISP || s_page == PAGE_CFG_BLE) {
             if (zone == 0) set_page(PAGE_SETTINGS);
             else if (zone == 1) set_page(PAGE_MENU);
             else set_page(PAGE_HOME);
@@ -4662,6 +4760,8 @@ static void handle_tap(int16_t x, int16_t y)
                 }
             }
         }
+    } else if (s_page == PAGE_CFG_BLE) {
+        cfg_ble_tap(y);
     } else if (s_page == PAGE_CFG_DISP) {
         if (y >= 24 && y < 60) {
             /* [-] x<54, anywhere else = next theme */
@@ -4802,7 +4902,7 @@ static void handle_tap(int16_t x, int16_t y)
             }
             t3_ui_cache_invalidate(&s_ui_cache);
             s_need_redraw = 1;
-        } else if (y >= 182 && y < 214) set_page(PAGE_DIAG);
+        } else if (y >= 182 && y < 214) set_page((x < DISP_W / 2) ? PAGE_DIAG : PAGE_CFG_BLE);
     }
 }
 
@@ -5092,7 +5192,9 @@ static __attribute__((noinline)) void poll_inputs(void)
         scr_wake();
         switch (ev.type) {
         case DIAG_EV_TAP:
+            s_tap_remote = 1U;
             handle_tap(ev.x1, ev.y1);
+            s_tap_remote = 0U;
             s_tap_enq_us  = ev.enq_us;
             s_tap_pending = 1U;
             s_need_redraw = 1;
@@ -5201,6 +5303,7 @@ static void ui_render_page_bg(const t3_meas_snapshot_t *snap, const t3_ble_link_
     case PAGE_CFG_MIC:    render_cfg_mic(snap, ble, static_chrome);     break;
     case PAGE_CFG_AUD:    render_cfg_aud(snap, ble, static_chrome);     break;
     case PAGE_CFG_DISP:   render_cfg_disp(snap, ble, static_chrome);    break;
+    case PAGE_CFG_BLE:    render_cfg_ble(snap, ble, static_chrome);     break;
     case PAGE_BARO:       render_baro(snap, ble);                       break;
     case PAGE_ABOUT:      render_about(snap, ble, static_chrome);       break;
     case PAGE_HELP:       render_help(snap, ble, static_chrome);        break;
@@ -5409,7 +5512,7 @@ static __attribute__((noinline)) void ui_task(void *priv)
                                 s_page == PAGE_ABOUT || s_page == PAGE_HELP ||
                                 s_page == PAGE_HELP_TOPIC || s_page == PAGE_CFG_VIB ||
                                 s_page == PAGE_CFG_MIC || s_page == PAGE_CFG_AUD ||
-                                s_page == PAGE_CFG_DISP) ? 1 : 0;
+                                s_page == PAGE_CFG_DISP || s_page == PAGE_CFG_BLE) ? 1 : 0;
             int safety_refresh = (tick != 0U && (tick % T3_UI_CACHE_SAFETY_TICKS) == 0U &&
                                   is_cached_pg && !pop.active && !panel_vis && !zdlg_vis) ? 1 : 0;
             if (safety_refresh) {

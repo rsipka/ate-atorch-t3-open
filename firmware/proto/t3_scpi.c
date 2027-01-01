@@ -2323,6 +2323,12 @@ static int fn_syst_ble_peer_q(scpi_t *x, const scpi_val_t *v, int n)
     return scpi_reply_str_op_strict(x, SCPI_OP(ble_peer_q), 64U);
 }
 
+static int fn_syst_ble_pair_q(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)v; (void)n;
+    return scpi_reply_str_op_strict(x, SCPI_OP(ble_pair_q), 64U);
+}
+
 static int fn_syst_ble_acl_q(scpi_t *x, const scpi_val_t *v, int n)
 {
     (void)v; (void)n;
@@ -2669,6 +2675,7 @@ static const scpi_cmd_t s_t3_cmds[] = {
     { "SYSTem:LOG:CLEar",              0, NULL, 0, fn_syst_log_clear, NULL, 0, NULL,               "clear buffered event log and drop counters" },
     { "SYSTem:COMMunicate:BLE:STATe",  0, NULL, 0, NULL,            NULL, 0, fn_syst_ble_state_q,  "BLE link state, MTU, notify" },
     { "SYSTem:COMMunicate:BLE:PEER",   0, NULL, 0, NULL,            NULL, 0, fn_syst_ble_peer_q,   "connected central peer MAC and address type" },
+    { "SYSTem:COMMunicate:BLE:PAIR",   0, NULL, 0, NULL,            NULL, 0, fn_syst_ble_pair_q,   "pairing required, window s left, paired devices, link encrypted, refused (set on the meter only)" },
     { "SYSTem:COMMunicate:BLE:ACL",    0, NULL, 0, NULL,            NULL, 0, fn_syst_ble_acl_q,    "BLE peer-MAC allowlist status" },
     { "SYSTem:COMMunicate:BLE:ACL:ADD",0, pMicStr, 1, fn_syst_ble_acl_add, NULL, 0, NULL,         "add MAC or PEER to BLE allowlist (DIAG ON)" },
     { "SYSTem:COMMunicate:BLE:ACL:STATe",0, pOnOff, 1, fn_syst_ble_acl_state, NULL, 0, NULL,       "enable/disable BLE peer-MAC allowlist (DIAG ON)" },

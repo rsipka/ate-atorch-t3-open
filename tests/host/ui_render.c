@@ -280,6 +280,10 @@ uint8_t t3_sampler_is_time_synced(void) { return 1U; }
 void    t3_sampler_get_ui_diag(uint32_t *a, uint16_t *b) { *a = 0U; *b = 0U; }
 uint8_t t3_sampler_ble_acl_is_enabled(void) { return 0U; }
 void    t3_sampler_ble_acl_clear_local(void) {}
+static t3_ble_pair_view_t s_pair;
+static uint8_t s_pair_req;
+void    t3_sampler_ble_pair_get_view(t3_ble_pair_view_t *o) { *o = s_pair; }
+void    t3_sampler_ble_pair_request(uint8_t r) { s_pair_req = r; }
 uint8_t t3_sampler_get_curr_reverse(void) { return 1U; }
 uint8_t t3_sampler_get_curr_rev_mode(void) { return T3_I_REV_AUTO; }
 uint8_t t3_sampler_get_board(void) { return T3_BOARD_UNKNOWN + 1U; }
@@ -437,6 +441,69 @@ static void check_home(const char *dir, uint8_t theme)
     set_page(PAGE_HOME);
 }
 
+static uint8_t pair_tap(int16_t y)
+{
+    s_pair_req = T3_BLE_PAIR_REQ_NONE;
+    handle_tap(120, y);
+    return s_pair_req;
+}
+
+/* CFG_BLE rows: require pairing (24..69), pair new device (71..116), forget all (118..163) */
+static void check_cfg_ble(const char *dir, uint8_t theme)
+{
+    set_page(PAGE_SETTINGS);
+    handle_tap(60, 195);
+    CHECK(s_page == PAGE_DIAG);
+    set_page(PAGE_SETTINGS);
+    handle_tap(180, 195);
+    CHECK(s_page == PAGE_CFG_BLE);
+
+    memset(&s_pair, 0, sizeof(s_pair));
+    CHECK(pair_tap(94) == T3_BLE_PAIR_REQ_NONE); /* nothing to open while pairing is not required */
+    CHECK(pair_tap(47) == T3_BLE_PAIR_REQ_ON);
+    s_pair = (t3_ble_pair_view_t){ .require = 1U, .connected = 1U, .window_s = 60U, .count = 2U };
+    run_ui(20);
+    shot(dir, theme, "CFG_BLE_OPEN");
+    CHECK(pair_tap(94) == T3_BLE_PAIR_REQ_WINDOW);
+
+    s_pair.window_s = 0U;
+    s_pair.encrypted = 1U;
+    s_pair.result = T3_BLE_PAIR_RES_PAIRED;
+    run_ui(20);
+    shot(dir, theme, "CFG_BLE_PAIRED");
+
+    /* Switching off and forgetting take two taps on the same row */
+    CHECK(pair_tap(47) == T3_BLE_PAIR_REQ_NONE);
+    CHECK(pair_tap(141) == T3_BLE_PAIR_REQ_NONE);
+    run_ui(20);
+    shot(dir, theme, "CFG_BLE_FORGET");
+    CHECK(pair_tap(47) == T3_BLE_PAIR_REQ_NONE);
+    run_ui(20);
+    shot(dir, theme, "CFG_BLE_OFF");
+    CHECK(pair_tap(47) == T3_BLE_PAIR_REQ_OFF);
+    CHECK(pair_tap(141) == T3_BLE_PAIR_REQ_NONE);
+    CHECK(pair_tap(141) == T3_BLE_PAIR_REQ_FORGET);
+    CHECK(pair_tap(188) == T3_BLE_PAIR_REQ_NONE);
+
+    /* DIAG:TOUCh:TAP reaches the page but changes nothing */
+    for (int16_t y = 24; y < 212; y += 47) {
+        s_pair_req = T3_BLE_PAIR_REQ_NONE;
+        CHECK(t3_ui_diag_tap(120, y) == 0 && t3_ui_diag_tap(120, y) == 0);
+        run_ui(5);
+        CHECK(s_pair_req == T3_BLE_PAIR_REQ_NONE && s_ble_ask == BLE_ASK_NONE);
+    }
+    s_pair.require = 0U;
+    CHECK(t3_ui_diag_tap(120, 47) == 0);
+    run_ui(5);
+    CHECK(s_pair_req == T3_BLE_PAIR_REQ_NONE && s_page == PAGE_CFG_BLE);
+
+    s_pair.result = T3_BLE_PAIR_RES_SAVE_FAIL;
+    run_ui(20);
+    shot(dir, theme, "CFG_BLE_NOSAVE");
+    memset(&s_pair, 0, sizeof(s_pair));
+    set_page(PAGE_HOME);
+}
+
 /* ZERO CURRENT? dialog, worked with the right key: open, hold, let go early, hold to the end */
 static void check_zero_dialog(const char *dir, uint8_t theme)
 {
@@ -540,9 +607,9 @@ static void safety_heal_dly_cb(void)
 
 static void check_safety_heal(void)
 {
-    static const ui_page_t k_pages[4] = { PAGE_MENU, PAGE_SETTINGS, PAGE_HELP, PAGE_CFG_DISP };
+    static const ui_page_t k_pages[5] = { PAGE_MENU, PAGE_SETTINGS, PAGE_HELP, PAGE_CFG_DISP, PAGE_CFG_BLE };
 
-    for (size_t pi = 0U; pi < 4U; pi++) {
+    for (size_t pi = 0U; pi < 5U; pi++) {
         set_page(k_pages[pi]);
         s_heal_stage = 0;
         s_on_dly = safety_heal_dly_cb;
@@ -1049,6 +1116,7 @@ int main(int argc, char **argv)
         shot(dir, theme, "GRAPH_VI_HOLD");
         handle_tap(120, 200); /* resume LIVE */
         CHECK(s_graph_hold == 0U);
+        check_cfg_ble(dir, theme);
         /* Fault / disabled states: NO BARO, MIC IS OFF, NO IMU, ATT 3D */
         s_baro_ok = 0U;
         set_page(PAGE_BARO);

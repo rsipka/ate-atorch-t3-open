@@ -41,7 +41,7 @@ static const char s_t3_help_html[] =
       "<p><code>SYST:DIAG:MEM?|MEM:PEAK?|STAC?</code></p>"
       "<p><code>SYST:OTA:BEG|DATA|POS?|VER?|COMM</code></p>"
       "<p><code>SYST:OTA:ABOR|STAT?</code> BLE OTA</p>"
-      "<p><code>SYST:COMM:BLE:PEER?|ACL*</code></p>"
+      "<p><code>SYST:COMM:BLE:PEER?|PAIR?|ACL*</code></p>"
       "<p><code>SYST:HELP:TOP?</code> <code>HELP? [&lt;id&gt;,n]</code></p>"
     "</section>"
     "<section id=\"disp\" data-title=\"DISPLAY\">"

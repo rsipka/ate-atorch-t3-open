@@ -227,6 +227,17 @@ All changes write through the same validated path as SCPI and emit `CFG_*` audit
 
 *(Pictures drawn on a PC by the firmware's UI code.)*
 
+### `CFG_BLE` — Bluetooth Pairing (`SETTINGS` → `BLE`)
+
+- **`REQUIRE PAIRING`:** `OFF` (default) lets any device in range connect and use the meter without encryption. Tap to switch `ON`: only paired devices can use the meter, over an encrypted link. Switching on removes all earlier pairings, disconnects the current client, and opens pairing for 60 seconds. Switching off takes a second tap within 4 seconds.
+- **`PAIR NEW DEVICE`:** opens pairing for 60 seconds (`OPEN 60 S`); pair the meter in the Bluetooth settings of the PC or phone during that time. One device can pair each time; then it shows `PAIRED`. Check that it was your device (`CONNECTION`): pairing needs no code, so any device in range could pair while it is open. Tap again to close it early.
+- **`FORGET ALL DEVICES`:** two taps remove all pairings and disconnect the client. Up to 10 devices are stored; the next one replaces the oldest. Only one can be connected at a time.
+- **`CONNECTION`:** `NONE`, `NOT ENCRYPTED`, or `ENCRYPTED`.
+- After the meter has forgotten a device, also remove the meter in the Bluetooth settings of that device before pairing again.
+- A client that doesn't encrypt the link within 30 seconds is disconnected while pairing is required.
+- The settings are saved in `/cfg/ble_pair.bin` and survive `*RST` and power cycles. They can be changed only on the meter; SCPI can read them with `SYSTem:COMMunicate:BLE:PAIR?`.
+- **Footer:** `SET` | `MENU` | `HOME`.
+
 ### `SETTINGS` & `ABOUT`
 ```text
 ┌──────────────────────────┐    ┌──────────────────────────┐
@@ -235,7 +246,7 @@ All changes write through the same validated path as SCPI and emit `CFG_*` audit
 │ [ INA226 AVG: 4        ] │    │ ATORCH T3 OPEN FIRMWARE  │
 │ [ ZERO I  ][ REVERSE   ] │    │ LICENSE: AGPL-3.0-OR-LAT │
 │ [ RESET STATS (AH/WH)  ] │    │ BAROMETER / ROT / UPTIME │
-│ [ DIAGNOSTICS          ] │    │ GITHUB.COM/KSSTECH/...   │
+│ [ DIAG    ][ BLE       ] │    │ GITHUB.COM/KSSTECH/...   │
 │  MENU   |  HOME  |  NEXT │    │  MENU   |  HOME  |  NEXT │
 └──────────────────────────┘    └──────────────────────────┘
 ```
@@ -247,7 +258,8 @@ All changes write through the same validated path as SCPI and emit `CFG_*` audit
   - `ZERO I` (left half of the third card): captures shunt zero offset (`SENSe:CURRent:ZERO`) after [confirmation](#current-zero-confirmation).
   - `REVERSE` (right half of the third card): cycles the current direction through `AUTO`, `FIXED: ON`, and `FIXED: OFF`, and saves it on the device (`SENSe:CURRent:REVerse`). `AUTO` (default) detects the board type and shows the direction it chose. `AUTO: UNKNOWN` and the popup `BOARD NOT DETECTED` mean that the barometer didn't answer and the normal direction is used, which may be wrong. If saving fails, the direction does not change and `REVERSE NOT SAVED` appears. Use a `FIXED` setting only if Bottom → Top flow still shows a minus sign and an amber arrow. On boards that need `ON`, self-draw appears on Bottom-port supply instead of Top.
   - `RESET STATS (AH/WH)` (`y = 136..174`): resets accumulators and session min/max (`SENSe:ACCumulator:RESet`).
-  - `DIAGNOSTICS` (`y = 174..216`, red card): opens the read-only `PAGE_DIAG` screen (always available without unlocking `SYST:DIAG`; `PAGE_DIAG` is also in the `L`-key / `NEXT` page ring).
+  - `BLE` (right half of the last row): opens `CFG_BLE` (Bluetooth pairing).
+  - `DIAG` (left half of the last row, red): opens the read-only `PAGE_DIAG` screen (always available without unlocking `SYST:DIAG`; `PAGE_DIAG` is also in the `L`-key / `NEXT` page ring).
 - When disruptive diagnostics are unlocked over SCPI (`SYSTem:DIAGnostic ON`), the meter shows a brief 3-second advisory overlay (`DIAGNOSTICS UNLOCKED`) and illuminates a persistent amber **`DG`** pill in the top bar until locked (`SYSTem:DIAGnostic OFF`), `*RST`, or reboot. Tap or swipe anywhere to dismiss an advisory overlay early (it never affects `DISPlay:TEXT?` `ACK`).
 - **Top-bar red padlock & local touch lockout (`SYSTem:LOCK`):** When an explicit remote lock (`SYSTem:LOCK ON`) or sensitive remote/background operation (`DIAG:I2C:STRess`, `AUDio:CAPture`, or `DIAG:AUDio:BENCh`) is active, the top bar displays a **red padlock** next to `DG` and blocks conflicting local touch taps/swipes and single `L`/`R` presses (blinking the padlock and showing a rate-limited `TOUCH LOCKED BY REMOTE / HOLD 3S TO UNLOCK` or `BUSY: REMOTE OP ACTIVE` advisory). `DISPlay:TEXT` operator popups, advisory dismissal, and the hardware `L + R` UBOOT chord always remain active. Hold any point on the touchscreen continuously for **`>= 3.0 s`** (when no operator popup is showing) to clear an explicit `REMOTE` lock locally; explicit remote lock also clears automatically on `*RST` or BLE disconnect.
 

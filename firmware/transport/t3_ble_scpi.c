@@ -22,6 +22,7 @@ static inline uint32_t t3_now_ms(void) { return (uint32_t)jiffies_msec(); }
 extern int t3_ble_nus_notify(const u8 *data, u16 len);
 extern int t3_ble_log_notify(const u8 *data, u16 len);
 extern int t3_ble_aud_notify(const u8 *data, u16 len);
+extern void t3_ble_force_disconnect(void);
 
 #define RX_RING_SIZE 1024U
 
@@ -67,6 +68,7 @@ int t3_ble_scpi_on_connect_ex(uint16_t con_handle, uint8_t addr_type, const uint
                              (int32_t)addr_type, (int32_t)con_handle);
         return -1;
     }
+    t3_sampler_ble_pair_on_connect();
     s_acl_denied    = 0;
     s_connected     = 1;
     s_mtu           = 23;
@@ -101,10 +103,87 @@ void t3_ble_scpi_on_disconnect(void)
     t3_audio_on_ble_disconnect();
     t3_sampler_on_ble_disconnect();
     t3_sampler_ble_acl_on_disconnect();
+    t3_sampler_ble_pair_on_disconnect();
     t3_rx_ring_mark_reset(&s_rx_ring);
     t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "BLE_DISC", 0, 0);
     os_sem_post(&s_rx_sem);
     os_sem_post(&s_tx_sem);
+}
+
+/* --- Pairing requirement: hooks around the closed Bluetooth library --- */
+
+extern void sm_event_callback_set(void (*cb)(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size));
+extern void sm_just_works_confirm(uint16_t con_handle);
+extern void rcsp_user_cbk_sm_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size);
+
+typedef int (*att_write_cb_t)(void *hdl, uint16_t con_handle, uint16_t att_handle, uint16_t mode,
+                              uint16_t offset, uint8_t *buffer, uint16_t size);
+extern int  app_ble_att_write_callback_register(void *hdl, att_write_cb_t cb);
+extern void bt_rcsp_custom_att_write_callback(void *hdl, uint16_t con_handle, uint16_t att_handle, uint16_t mode,
+                                              uint16_t offset, uint8_t *buffer, uint16_t size);
+
+#define T3_HCI_EVENT_PACKET       0x04U
+#define T3_SM_JUST_WORKS_REQUEST  0xD0U
+#define T3_ATT_ERR_AUTHENTICATION 0x05 /* makes the client's system start encryption or pairing */
+#define T3_ATT_NUS_FIRST          0x0060U
+
+static att_write_cb_t s_att_write_orig = NULL;
+
+/* Stands in for the library's own handler, which confirms every pairing */
+static void t3_ble_sm_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size)
+{
+    if (packet_type == T3_HCI_EVENT_PACKET && packet && size >= 4U && packet[0] == T3_SM_JUST_WORKS_REQUEST) {
+        uint16_t con_handle = (uint16_t)(packet[2] | ((uint16_t)packet[3] << 8));
+        if (!t3_sampler_ble_pair_on_request()) {
+            /* Without the confirmation no key is made; scpi_task ends the connection */
+            os_sem_post(&s_rx_sem);
+            return;
+        }
+        sm_just_works_confirm(con_handle);
+    }
+    rcsp_user_cbk_sm_packet_handler(packet_type, channel, packet, size);
+}
+
+static int t3_ble_att_write_gate(void *hdl, uint16_t con_handle, uint16_t att_handle, uint16_t mode,
+                                 uint16_t offset, uint8_t *buffer, uint16_t size)
+{
+    /* Until the setting is loaded, only the SCPI service is open; scpi_task checks its data again */
+    if (!t3_sampler_ble_pair_allowed() || (!t3_sampler_ble_pair_ready() && att_handle < T3_ATT_NUS_FIRST)) {
+        return T3_ATT_ERR_AUTHENTICATION;
+    }
+    if (s_att_write_orig) {
+        return s_att_write_orig(hdl, con_handle, att_handle, mode, offset, buffer, size);
+    }
+    bt_rcsp_custom_att_write_callback(hdl, con_handle, att_handle, mode, offset, buffer, size);
+    return 0;
+}
+
+void t3_ble_pair_install_sm(void)
+{
+    sm_event_callback_set(t3_ble_sm_handler);
+}
+
+/* The library offers no way to ask for its own write callback, so look which word of the handle
+ * changes when ours is registered. Called once, before advertising starts. */
+void t3_ble_pair_install_gate(void *hdl)
+{
+    enum { HDL_WORDS = 14 }; /* the callbacks are in the first 0x38 bytes */
+    uintptr_t before[HDL_WORDS];
+    if (!hdl) return;
+    memcpy(before, hdl, sizeof(before));
+    (void)app_ble_att_write_callback_register(hdl, t3_ble_att_write_gate);
+    const volatile uintptr_t *now = (const volatile uintptr_t *)hdl;
+    for (int i = 0; i < HDL_WORDS; i++) {
+        if (now[i] == (uintptr_t)t3_ble_att_write_gate && before[i] != now[i]) {
+            s_att_write_orig = (att_write_cb_t)before[i];
+            break;
+        }
+    }
+}
+
+void t3_ble_scpi_on_encrypt(uint8_t status, uint8_t enabled)
+{
+    t3_sampler_ble_pair_on_encrypt(status, enabled);
 }
 
 void t3_ble_scpi_on_mtu(uint16_t mtu)
@@ -244,12 +323,18 @@ static __attribute__((noinline)) void scpi_task(void *priv)
             } else if (ev == T3_RX_POP_OVERFLOW) {
                 t3_scpi_chan_reset_rx(&s_ble_chan);
                 vScpiError(&s_ble_chan.ctx, -363, NULL);
-            } else {
+            } else if (t3_sampler_ble_pair_allowed()) {
                 t3_scpi_chan_feed(&s_ble_chan, &b, 1);
             }
         }
 
         t3_sampler_ota_poll();
+        if (t3_sampler_ble_pair_poll()) {
+            s_nus_notify_en = 0;
+            s_log_notify_en = 0;
+            s_aud_notify_en = 0;
+            t3_ble_force_disconnect();
+        }
 
         /* Priority 2: rate-limited (<= 10 notifies/s, 1 per turn) 6E400004 event log notify.
          * Peek -> notify -> consume-on-success guarantees zero transport drops on BLE_BUFFER_FULL. */
@@ -431,8 +516,6 @@ int t3_ble_scpi_get_link_info(t3_ble_link_info_t *out)
 
 uint32_t t3_ble_scpi_get_rx_bytes(void) { return s_rx_bytes; }
 uint32_t t3_ble_scpi_get_tx_bytes(void) { return s_tx_bytes; }
-
-extern void t3_ble_force_disconnect(void);
 
 void t3_ble_scpi_quiesce_disconnect(uint32_t timeout_ms)
 {
