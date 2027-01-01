@@ -4626,8 +4626,8 @@ static void handle_key_event(uint8_t key_mask, uint8_t real)
  * Pages with something to select have a list of items. Function steps to the next item and Brightness
  * to the previous one; holding Function presses it, as a tap would, and holding Brightness goes back.
  * On a row with [-] and [+], the press starts editing: Function raises, Brightness lowers the value.
- * On the other pages Function opens the next page, holding it does the page's own action, and
- * Brightness dims the screen. Holding it for T3_LOCK_KEY_HOLD_MS locks or unlocks the keys, and
+ * On the other pages Function opens the next page and Brightness the previous one. Holding Function
+ * does the page's own action. Holding Brightness for T3_LOCK_KEY_HOLD_MS locks or unlocks the keys, and
  * holding Function that long on HOME asks to zero the current. */
 #define NAV_ZERO_HOLD_MS 2000U
 typedef struct {
@@ -4666,9 +4666,7 @@ static const nav_item_t k_nav_cfg_aud[]  = {
 static uint8_t   s_nav_pos[PAGE_COUNT]; /* selected item of each page */
 static t3_keys_t s_keys_st;
 static uint8_t   s_key_in_dlg = 0U;     /* the current press began while the zero dialog was open */
-static uint8_t   s_bl_idx     = 0U;
 static uint8_t   s_screen_off = 0U;
-static const uint8_t k_bl_pct[4] = { 100U, 60U, 30U, 10U };
 
 static const nav_item_t *nav_items(int *n)
 {
@@ -4723,7 +4721,7 @@ static void nav_footer_texts(const char **fn, const char **br)
         *br = s_nav_edit ? "BR -/DONE" : "BR PREV/BACK";
         return;
     }
-    *br = "BR LIGHT/LOCK";
+    *br = "BR PREV/LOCK";
     switch (s_page) {
     case PAGE_HOME:       *fn = "FN NEXT/MENU"; break;
     case PAGE_ATT:
@@ -4764,7 +4762,7 @@ static void nav_back(void)
 static void nav_screen(uint8_t off)
 {
     s_screen_off = off;
-    t3_bsp_backlight_set(off ? 0U : k_bl_pct[s_bl_idx]);
+    t3_bsp_backlight_set(off ? 0U : 100U);
 }
 
 static void nav_cursor(int step)
@@ -4857,9 +4855,13 @@ static void nav_key(uint8_t key, uint8_t held)
         if (held) graph_toggle_hold();
         else nav_cursor((key == T3_KEY_FN) ? +4 : -4);
     } else if (key == T3_KEY_BR) {
-        if (!held) {
-            s_bl_idx = (uint8_t)((s_bl_idx + 1U) % sizeof(k_bl_pct));
-            nav_screen(0U);
+        if (held) return;
+        if (s_page == PAGE_SPEC && s_spec_mode) {
+            s_spec_mode       = 0U; /* first view of the same page */
+            s_need_full_clear = 1;
+        } else {
+            cycle_page(-1);
+            if (s_page == PAGE_SPEC) s_spec_mode = 1U;
         }
     } else if (held) {
         nav_page_action();

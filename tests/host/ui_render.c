@@ -439,6 +439,14 @@ static void check_keys(const char *dir, uint8_t theme)
         CHECK(s_spec_mode == ((i == 9U) ? 1U : 0U));
     }
 
+    /* Brightness steps the same way back */
+    for (size_t i = sizeof(ring) / sizeof(ring[0]) - 1U; i-- > 0U; ) {
+        CLICK(BR);
+        CHECK(s_page == ring[i]);
+        CHECK(s_spec_mode == ((i == 9U) ? 1U : 0U));
+    }
+    CLICK(BR); CHECK(s_page == PAGE_HOME && s_backlight == 100U);
+
     /* A hold acts while the key is still down, and only once. Short contact dropouts change nothing. */
     s_keys = FN; run_ui(50); CHECK(s_page == PAGE_HOME);
     s_keys = 0U; run_ui(2);
@@ -520,9 +528,8 @@ static void check_keys(const char *dir, uint8_t theme)
     HOLD(FN); CLICK(FN); HOLD(FN); CLICK(FN); HOLD(FN); CHECK(s_page == PAGE_CFG_VIB);
     HOLD(BR); CHECK(s_page == PAGE_VIBMENU);
 
-    /* Brightness */
+    /* A hold of Brightness too short for the lock does nothing */
     go_home();
-    for (int i = 1; i <= 4; i++) { CLICK(BR); CHECK(s_backlight == k_bl_pct[i % 4]); }
     HOLD(BR); CHECK(s_backlight == 100U && s_page == PAGE_HOME && !s_local_lock);
 
     /* DISPLAY OFF AFTER: set it to 1 minute with the keys; any press or a popup wakes, and does nothing else */

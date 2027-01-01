@@ -273,7 +273,7 @@ The B50 has no touch. The footer shows what a click / a hold (`0.6 s`) of each k
 
 | Screen | `FN` click | `FN` hold | `BR` click | `BR` hold |
 |---|---|---|---|---|
-| **`HOME`, other pages** | Next page | `HOME`, `RIPPLE`: open `MENU`. Graphs: pause. `ATT`, `BARO`: zero. `ABOUT`: open `HELP`. `MIC`, `SPEC`, `VIB` when off: settings | Brightness (100 / 60 / 30 / 10 %) | — |
+| **`HOME`, other pages** | Next page | `HOME`, `RIPPLE`: open `MENU`. Graphs: pause. `ATT`, `BARO`: zero. `ABOUT`: open `HELP`. `MIC`, `SPEC`, `VIB` when off: settings | Previous page | — |
 | **Menus and settings** | Next item | Select, or start editing a value | Previous item | Back |
 | **Editing a value** (amber frame) | `+` | Done | `-` | Done |
 | **Paused graph** | Cursor right | Live again | Cursor left | Live again |
@@ -285,4 +285,4 @@ The B50 has no touch. The footer shows what a click / a hold (`0.6 s`) of each k
 - **Time window of the graphs:** `GRAPHS` → `TIME`.
 - **Bootloader:** both keys for `3 s`. Shorter presses of both do nothing.
 - **Remote lock:** hold `FN` for `3 s` to unlock.
-- Any key closes a popup. The brightness returns to 100 % after a restart.
+- Any key closes a popup.
