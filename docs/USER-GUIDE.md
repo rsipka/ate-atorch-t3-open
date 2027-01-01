@@ -111,6 +111,7 @@ Tapping any tile briefly flashes **that tile inverted** (accent background, dark
 
 ### Graph Controls
 - **Full-width `240`-column min/max envelope canvas (`y = 22..181`):** Every valid `INA226` sample (`10..500 Hz`) is fed into a `5,000`-sample Raw Tier-1 ring (`10 s` at `500 Hz`, `50 s` at `100 Hz`) plus cascading `30/60/240 s` min/max envelope tiers (`z-comp/graphing`), preserving single-sample spikes across every zoom level.
+- **Line and scale:** `V+I`, `V+P`, `I+P` and `USB/TEMP` show each reading as a line, with the minimum to maximum of each column dimmed behind it. The scale adapts to the readings but covers at least `100 mV`, `50 mA`, the power that matches them, and `5 °C`.
 - **Time-window `<` / `>` zones (`y = 182..215`, left/right edges of stats panel):** In `LIVE` mode, steps between **`1 s`**, **`6 s`**, **`12 s`**, **`30 s`** *(default)*, **`60 s`**, and **`4 m` (`240 s`)** on all time-series graphs (`V+I`, `V+P`, `I+P`, `USB/TEMP`, `VIB`, `MIC`; not `RIPPLE`/`SPEC`) with round vertical grid divisions (`4` divs on `1 s`/`4 m`, `6` divs on `6/12/30/60 s`).
 - **Zero-copy `HOLD` & touch cursor:**
   - Tap the **center stats panel (`x = 48..191, y = 182..215`)** or the **top-bar window badge (`H:30S` amber in `HOLD`)** to toggle `HOLD ↔ LIVE` without dropping background sampling.

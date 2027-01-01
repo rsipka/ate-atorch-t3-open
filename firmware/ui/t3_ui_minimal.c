@@ -1091,7 +1091,17 @@ typedef struct {
     int32_t lo;
     int32_t hi;
     u16     color;
+    uint8_t line; /* 1 = a line through the middle, with min..max of each column dimmed behind it */
 } cascade_trace_t;
+
+/* A quarter of c on bg */
+static u16 dim_col(u16 c, u16 bg)
+{
+    const unsigned r = (((unsigned)c >> 11) + 3U * ((unsigned)bg >> 11)) / 4U;
+    const unsigned g = ((((unsigned)c >> 5) & 63U) + 3U * (((unsigned)bg >> 5) & 63U)) / 4U;
+    const unsigned b = (((unsigned)c & 31U) + 3U * ((unsigned)bg & 31U)) / 4U;
+    return (u16)((r << 11) | (g << 5) | b);
+}
 
 typedef struct {
     const char *left_hi;
@@ -1221,7 +1231,7 @@ static __attribute__((noinline)) void draw_graph_cascade_ex(
                 }
                 int y0 = orig_y0;
                 int y1 = orig_y1;
-                if (prev_valid) {
+                if (prev_valid && !tr->line) {
                     if (prev_y1 < y0) y0 = prev_y1;
                     if (prev_y0 > y1) y1 = prev_y0;
                 }
@@ -1291,8 +1301,20 @@ static __attribute__((noinline)) void draw_graph_cascade_ex(
             }
         }
 
-        /* Plot each trace from precomputed y0_col/y1_col (0 divisions, 0 cross-TU calls) */
+        /* Plot each trace from precomputed y0_col/y1_col (0 divisions). Dim bands first, so that they
+         * cover no line. */
         if (cache) {
+            for (int ti = 0; ti < ntr; ti++) {
+                if (!traces[ti].line) continue;
+                const u16 dim = dim_col(traces[ti].color, BG);
+                for (int x = 0; x < DISP_W; x++) {
+                    if (y0_col[ti][x] == graphYCOL_INVALID) continue;
+                    int c0 = y0_col[ti][x], c1 = y1_col[ti][x];
+                    if (c0 < sy) c0 = sy;
+                    if (c1 >= sy + sh) c1 = sy + sh - 1;
+                    for (int py = c0; py <= c1; py++) strip_px(x, py - sy, sh, dim);
+                }
+            }
             for (int ti = 0; ti < ntr; ti++) {
                 const uint8_t *p0 = y0_col[ti];
                 const uint8_t *p1 = y1_col[ti];
@@ -1302,16 +1324,26 @@ static __attribute__((noinline)) void draw_graph_cascade_ex(
                     if (r0 == graphYCOL_INVALID) continue;
                     int y0 = (int)r0;
                     int y1 = (int)p1[x];
+                    if (traces[ti].line) {
+                        y0 = y1 = (y0 + y1) / 2;
+                        if (x > 0 && p0[x - 1] != graphYCOL_INVALID) {
+                            const int prev = ((int)p0[x - 1] + (int)p1[x - 1]) / 2;
+                            if (prev < y0) y0 = prev;
+                            if (prev > y1) y1 = prev;
+                        }
+                    }
                     int flat = (y0 == y1) ? 1 : 0;
                     if (flat && y1 + 1 < PLOT_BOT) y1++;
                     if (y1 < sy || y0 >= sy + sh) continue;
 
                     if (ntr >= 2 && flat) {
-                        uint8_t col_ys[3] = {
-                            y0_col[0][x],
-                            (ntr > 1) ? y0_col[1][x] : graphYCOL_INVALID,
-                            (ntr > 2) ? y0_col[2][x] : graphYCOL_INVALID,
-                        };
+                        uint8_t col_ys[3] = { graphYCOL_INVALID, graphYCOL_INVALID, graphYCOL_INVALID };
+                        for (int k = 0; k < ntr; k++) {
+                            col_ys[k] = y0_col[k][x];
+                            if (traces[k].line && col_ys[k] != graphYCOL_INVALID) {
+                                col_ys[k] = (uint8_t)(((int)y0_col[k][x] + (int)y1_col[k][x]) / 2);
+                            }
+                        }
                         if (!bGraphDashVisible(col_ys, (uint8_t)ntr, (uint8_t)ti, (int16_t)x)) {
                             continue;
                         }
@@ -1494,6 +1526,7 @@ static void draw_graph_top_bar(const char *title, const char *live_badge,
 #define GRAPH_MIN_SPAN_MV 100
 #define GRAPH_MIN_SPAN_MA 50
 #define GRAPH_MIN_SPAN_MW 100
+#define GRAPH_MIN_SPAN_DC 50 /* 5.0 C; the sensor flickers by 0.1 C */
 
 static int32_t graph_min_span(uint8_t ch, const t3_meas_snapshot_t *snap)
 {
@@ -1507,6 +1540,16 @@ static int32_t graph_min_span(uint8_t ch, const t3_meas_snapshot_t *snap)
         if (s_p_span < GRAPH_MIN_SPAN_MW) s_p_span = GRAPH_MIN_SPAN_MW;
     }
     return s_p_span;
+}
+
+/* Automatic range of a graph. It starts at 0 instead of below it when no value is negative. */
+static void graph_auto_range(int32_t min, int32_t max, int32_t min_span, int32_t *lo, int32_t *hi)
+{
+    vGraphComputeRange(graphSCALE_PAD_AUTO, min, max, min_span, lo, hi);
+    if (min >= 0 && *lo < 0) {
+        *hi -= *lo;
+        *lo = 0;
+    }
 }
 
 /* Shared 2-trace Power Graph renderer: mode 0=V+I, 1=V+P, 2=I+P */
@@ -1548,28 +1591,28 @@ static __attribute__((noinline)) void render_graph_pair(
 
     int32_t lo1 = 0, hi1 = 100, lo2 = 0, hi2 = 100;
     if (c->u8WinValidMask & 0x01U) {
-        vGraphComputeRange(graphSCALE_PAD_AUTO, c->ai32WinMin[0], c->ai32WinMax[0],
-                           graph_min_span(ch_list[0], snap), &lo1, &hi1);
+        graph_auto_range(c->ai32WinMin[0], c->ai32WinMax[0],
+                         graph_min_span(ch_list[0], snap), &lo1, &hi1);
     }
     if (c->u8WinValidMask & 0x02U) {
-        vGraphComputeRange(graphSCALE_PAD_AUTO, c->ai32WinMin[1], c->ai32WinMax[1],
-                           graph_min_span(ch_list[1], snap), &lo2, &hi2);
+        graph_auto_range(c->ai32WinMin[1], c->ai32WinMax[1],
+                         graph_min_span(ch_list[1], snap), &lo2, &hi2);
     }
 
     char cur[10], mn[10], av[10], mx[10];
-    char lhi[12], llo[12], rhi[12], rlo[12];
-    fmt_milli2(mx, sizeof(mx), (c->u8WinValidMask & 0x01U) ? c->ai32WinMax[0] : 0);
+    char lhi[12], llo[12], rhi[12], rlo[12]; /* ends of the scale; min and max of the window are below the plot */
+    fmt_milli2(mx, sizeof(mx), hi1);
     snprintf(lhi, sizeof(lhi), "%s%s", mx, u1);
-    fmt_milli2(mn, sizeof(mn), (c->u8WinValidMask & 0x01U) ? c->ai32WinMin[0] : 0);
+    fmt_milli2(mn, sizeof(mn), lo1);
     snprintf(llo, sizeof(llo), "%s%s", mn, u1);
-    fmt_milli2(mx, sizeof(mx), (c->u8WinValidMask & 0x02U) ? c->ai32WinMax[1] : 0);
+    fmt_milli2(mx, sizeof(mx), hi2);
     snprintf(rhi, sizeof(rhi), "%s%s", mx, u2);
-    fmt_milli2(mn, sizeof(mn), (c->u8WinValidMask & 0x02U) ? c->ai32WinMin[1] : 0);
+    fmt_milli2(mn, sizeof(mn), lo2);
     snprintf(rlo, sizeof(rlo), "%s%s", mn, u2);
 
     cascade_trace_t tr[2] = {
-        { 0U, lo1, hi1, col1 },
-        { 1U, lo2, hi2, col2 },
+        { 0U, lo1, hi1, col1, 1U },
+        { 1U, lo2, hi2, col2, 1U },
     };
     graph_axes_t axes = { lhi, llo, col1, rhi, rlo, col2 };
     int cur_col = s_graph_hold ? (int)c->u16CursorCol : -1;
@@ -1649,26 +1692,26 @@ static __attribute__((noinline)) void render_graph_usb(
         d_min = c->ai32WinMin[1]; d_max = c->ai32WinMax[1];
     }
     int32_t d_lo = 0, d_hi = 100, t_lo = 0, t_hi = 100;
-    vGraphComputeRange(graphSCALE_PAD_AUTO, d_min, d_max, 10, &d_lo, &d_hi);
+    graph_auto_range(d_min, d_max, GRAPH_MIN_SPAN_MV, &d_lo, &d_hi);
     if (tp_ok) {
-        vGraphComputeRange(graphSCALE_PAD_AUTO, c->ai32WinMin[2], c->ai32WinMax[2], 10, &t_lo, &t_hi);
+        graph_auto_range(c->ai32WinMin[2], c->ai32WinMax[2], GRAPH_MIN_SPAN_DC, &t_lo, &t_hi);
     }
 
     char lhi[12], llo[12], rhi[12], rlo[12], tmp[10];
-    fmt_milli2(tmp, sizeof(tmp), d_max); snprintf(lhi, sizeof(lhi), "%sV", tmp);
-    fmt_milli2(tmp, sizeof(tmp), d_min); snprintf(llo, sizeof(llo), "%sV", tmp);
+    fmt_milli2(tmp, sizeof(tmp), d_hi); snprintf(lhi, sizeof(lhi), "%sV", tmp);
+    fmt_milli2(tmp, sizeof(tmp), d_lo); snprintf(llo, sizeof(llo), "%sV", tmp);
     if (tp_ok) {
-        fmt_deci1(tmp, sizeof(tmp), c->ai32WinMax[2]); snprintf(rhi, sizeof(rhi), "%sC", tmp);
-        fmt_deci1(tmp, sizeof(tmp), c->ai32WinMin[2]); snprintf(rlo, sizeof(rlo), "%sC", tmp);
+        fmt_deci1(tmp, sizeof(tmp), t_hi); snprintf(rhi, sizeof(rhi), "%sC", tmp);
+        fmt_deci1(tmp, sizeof(tmp), t_lo); snprintf(rlo, sizeof(rlo), "%sC", tmp);
     } else {
         snprintf(rhi, sizeof(rhi), "--C");
         snprintf(rlo, sizeof(rlo), "--C");
     }
 
     cascade_trace_t tr[3] = {
-        { 0U, d_lo, d_hi, c_dp },
-        { 1U, d_lo, d_hi, c_dm },
-        { 2U, t_lo, t_hi, c_tp },
+        { 0U, d_lo, d_hi, c_dp, 1U },
+        { 1U, d_lo, d_hi, c_dm, 1U },
+        { 2U, t_lo, t_hi, c_tp, 1U },
     };
     graph_axes_t axes = { lhi, llo, c_dp, rhi, rlo, c_tp };
     int cur_col = s_graph_hold ? (int)c->u16CursorCol : -1;
@@ -1745,16 +1788,18 @@ static __attribute__((noinline)) void render_graph_usb(
     int32_t lo = 0, hi = 100;
     char cur[10] = "--", mn[10] = "--", av[10] = "--", mx[10] = "--";
     if (ok) {
-        vGraphComputeRange(graphSCALE_PAD_AUTO, c->ai32WinMin[0], c->ai32WinMax[0], 10, &lo, &hi);
+        graph_auto_range(c->ai32WinMin[0], c->ai32WinMax[0], GRAPH_MIN_SPAN_DC, &lo, &hi);
         fmt_deci1(mn, sizeof(mn), c->ai32WinMin[0]);
         fmt_deci1(av, sizeof(av), c->ai32WinAvg[0]);
         fmt_deci1(mx, sizeof(mx), c->ai32WinMax[0]);
     }
 
-    char lhi[12], llo[12], line[40];
-    snprintf(lhi, sizeof(lhi), "%sC", mx);
-    snprintf(llo, sizeof(llo), "%sC", mn);
-    cascade_trace_t tr[1] = { { 0U, lo, hi, c_tp } };
+    char lhi[12] = "--C", llo[12] = "--C", line[40], tmp[10];
+    if (ok) {
+        fmt_deci1(tmp, sizeof(tmp), hi); snprintf(lhi, sizeof(lhi), "%sC", tmp);
+        fmt_deci1(tmp, sizeof(tmp), lo); snprintf(llo, sizeof(llo), "%sC", tmp);
+    }
+    cascade_trace_t tr[1] = { { 0U, lo, hi, c_tp, 1U } };
     graph_axes_t axes = { lhi, llo, c_tp, NULL, NULL, 0 };
     int cur_col = s_graph_hold ? (int)c->u16CursorCol : -1;
     draw_graph_cascade_ex(c, tr, ok, &axes, NULL, 0, eff_win_s, cur_col);
@@ -1872,8 +1917,8 @@ static __attribute__((noinline)) void render_graph_vib(
     snprintf(rlo, sizeof(rlo), ">%uMG", (unsigned)vib.threshold_mg);
 
     cascade_trace_t tr[2] = {
-        { 1U, 0, y_hi, c_pk  }, /* Peak drawn behind RMS */
-        { 0U, 0, y_hi, c_rms },
+        { 1U, 0, y_hi, c_pk,  0U }, /* Peak drawn behind RMS */
+        { 0U, 0, y_hi, c_rms, 0U },
     };
     graph_axes_t axes = { lhi, llo, c_rms, rhi, rlo, c_thr };
     graph_hline_t hl[1] = {
@@ -2688,7 +2733,7 @@ static __attribute__((noinline)) void render_graph_mic(const t3_meas_snapshot_t 
     snprintf(rlo, sizeof(rlo), "LO<%d", (int)mic.low_dbrel);
 
     cascade_trace_t tr[1] = {
-        { 0U, 0, 105, c_tr },
+        { 0U, 0, 105, c_tr, 0U },
     };
     graph_axes_t axes = { "105DB", "0DB", c_tr, rhi, rlo, c_high };
     graph_hline_t hl[2] = {
