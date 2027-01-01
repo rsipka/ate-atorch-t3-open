@@ -17,6 +17,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **XT369P in CI and Releases (`.github/workflows/`):** The firmware job builds both meters, and releases include `-xt369p-app.bin`. There is no XT369P `.t3ota` yet, because BLE OTA is untested on that meter.
 - **XT369P Templates in `scripts/convert_template_v203.py`:** Also accepts the XT369P `V2.0.3` layout (`VM` at `0x136000`).
 - **500 Hz Graph History on the XT369P (`firmware/core/t3_sampler.h`, `firmware/core/t3_model.h`):** The history keeps voltage and current in `2 mV` / `2 mA` steps on the XT369P, so graphs and `TRACe:DATA?` cover its whole `85 V` / `54.7 A` range instead of clipping at `65.5 V` and `32.8 A`. The T3 keeps `1 mV` / `1 mA`.
+- **Screen Lock (hold the left button for `2 s`):** Locks or unlocks touch and single button presses on the meter while measuring and the display carry on. A bar fills while the button is held. A short press of the left button now changes the page on release. `SYSTem:LOCK:SCReen ON|OFF` / `?` does the same over SCPI. Both buttons together still enter the bootloader. Off after a restart; `SYSTem:LOCK:REASon?` reports `LOCAL`, and each change logs `SCR_LOCK`.
 
 ---
 
