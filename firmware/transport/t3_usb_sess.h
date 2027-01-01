@@ -16,6 +16,8 @@ extern "C" {
 /* The same while audio streams over BLE: its queue holds about 290 ms at 24 kHz. Must stay above the 2 ms
  * that a reading host may need, or longer replies would be cut off. */
 #define T3_USB_TX_BUDGET_STREAM_US 20000U
+#define T3_USB_PKTS_PER_TURN  2U      /* then the BLE channel gets its turn */
+#define T3_USB_AUDIO_TURN_MS  250U    /* one packet this often while streamed audio is waiting to be sent */
 
 typedef enum {
     T3_USB_EV_NONE = 0,
@@ -39,6 +41,7 @@ typedef struct {
     uint8_t  stalled;            /* the host stopped reading: do not wait again until it reads */
     uint8_t  mid_line;           /* the last byte sent was not LF */
     uint8_t  need_lf;            /* send LF before the next reply */
+    uint32_t turn_ms;            /* time of the last turn that could read packets */
 } t3_usb_sess_t;
 
 typedef struct {
@@ -63,6 +66,9 @@ void t3_usb_sess_stop(t3_usb_sess_t *s);
 /* SCPI task */
 t3_usb_ev_t t3_usb_sess_peek_event(const t3_usb_sess_t *s);
 t3_usb_ev_t t3_usb_sess_take_event(t3_usb_sess_t *s);
+/* Packets that may be read in this turn. Streamed audio goes first, but even if BLE is so slow that its queue
+ * never empties, commands such as AUDio:CAPture:STOP still get through: one packet per T3_USB_AUDIO_TURN_MS. */
+uint32_t    t3_usb_sess_turn_pkts(t3_usb_sess_t *s, uint8_t audio_waiting, uint32_t now_ms);
 void        t3_usb_sess_rx_begin(t3_usb_sess_t *s); /* before the commands of one packet run */
 uint32_t    t3_usb_sess_write(t3_usb_sess_t *s, const t3_usb_io_t *io, const uint8_t *p, int len);
 

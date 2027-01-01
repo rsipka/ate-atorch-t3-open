@@ -49,7 +49,7 @@
 - BLE only (`-221` on USB): `SYSTem:OTA:BEGin`/`DATA`/`COMMit`/`ABORt`, `AUDio:CAPture:STARt` and `DIAG:AUDio:BENCh <len>,<ms>`. Their queries work on USB. Event log and audio notifications are sent over BLE only.
 - The BLE peer-MAC allowlist does not apply to USB.
 - A session starts when the host raises DTR (opens the port) and ends when it drops DTR or the cable is unplugged (event log: `USB_CONN` / `USB_DISC`). At either point an unfinished line and unread replies are dropped, and a `SYSTem:LOCK` set over USB is released. The error queue is kept.
-- If the host stops reading, replies wait at most `500 ms` in total, then the rest is dropped (`USB_TX_STALL` in the event log). BLE commands wait during that time. While audio streams over BLE (`AUDio:CAPture:MODE STREAM`) the limit is about `20 ms`, and USB commands wait until the queued audio is sent, so that a slow USB host does not cause gaps in the recording.
+- If the host stops reading, replies wait at most `500 ms` in total, then the rest is dropped (`USB_TX_STALL` in the event log). BLE commands wait during that time. While audio streams over BLE (`AUDio:CAPture:MODE STREAM`) the limit is about `20 ms`, and queued audio is sent before USB commands, so that a slow USB host does not cause gaps in the recording. If BLE is so slow that the queue never empties, USB still gets one packet (up to 64 bytes of commands) every `250 ms`, so `AUDio:CAPture:STOP` works.
 - On Linux, set raw mode without echo before you use shell tools: `stty -F /dev/ttyACM0 raw -echo`. Otherwise the terminal driver sends the replies back as commands. Install the udev rules from [INSTALL.md](../INSTALL.md) §2 so that ModemManager does not probe the port.
 
 ---

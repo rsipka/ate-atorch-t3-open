@@ -252,11 +252,11 @@ static __attribute__((noinline)) void scpi_task(void *priv)
         }
 
         /* Then a few packets from the USB channel; the BLE ring is drained again before the next ones.
-         * Streamed audio goes first: a USB command waits until the queue is sent. Together with the
-         * shorter USB TX budget this keeps a slow USB host from overflowing the queue. */
-        uint8_t usb_deferred = (s_connected && s_aud_notify_en && t3_audio_stream_is_active() &&
+         * Streamed audio goes first: until its queue is sent, USB gets only a small share of the turns.
+         * Together with the shorter USB TX budget this keeps a slow USB host from overflowing the queue. */
+        uint8_t aud_waiting = (s_connected && s_aud_notify_en && t3_audio_stream_is_active() &&
                                 t3_audio_tx_has_pending()) ? 1U : 0U;
-        if (!usb_deferred && t3_usb_scpi_poll()) {
+        if (t3_usb_scpi_poll(aud_waiting)) {
             skip_pend = 1U;
         }
 
@@ -344,7 +344,7 @@ static __attribute__((noinline)) void scpi_task(void *priv)
                         skip_pend = 1U;
                     } else {
                         aud_burst = 0U;
-                        if (usb_deferred) skip_pend = 1U; /* its wake-up is already used */
+                        if (aud_waiting) skip_pend = 1U; /* a USB wake-up may be used up already */
                     }
                 } else if (rc > 0) {
                     /* BLE TX cbuf full: guaranteed 10 ms yield so btstack drains cbuf

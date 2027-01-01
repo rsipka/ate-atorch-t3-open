@@ -20,7 +20,6 @@
 #include "t3_evlog.h"
 
 #define USB_DEV          0
-#define PKTS_PER_TURN    2U  /* then the BLE channel gets its turn */
 #define TURNS_PER_YIELD  8U
 
 /* MUSB endpoint control bits */
@@ -196,15 +195,17 @@ static uint8_t feed_packets(uint32_t max)
     return (i == max) ? 1U : 0U;
 }
 
-uint8_t t3_usb_scpi_poll(void)
+uint8_t t3_usb_scpi_poll(uint8_t audio_waiting)
 {
+    uint32_t pkts = t3_usb_sess_turn_pkts(&s_sess, audio_waiting, (uint32_t)jiffies_msec());
+    if (pkts == 0U) return 0U;
     if (t3_usb_sess_peek_event(&s_sess) == T3_USB_EV_CLOSE) {
         /* First run what the host sent before it closed the port (e.g. echo "*RST" > /dev/ttyACM0) */
-        (void)feed_packets(PKTS_PER_TURN);
+        (void)feed_packets(pkts);
     }
     handle_event();
 
-    uint8_t more = feed_packets(PKTS_PER_TURN);
+    uint8_t more = feed_packets(pkts);
     if (!more) {
         s_busy_turns = 0U;
     } else if (++s_busy_turns >= TURNS_PER_YIELD) {

@@ -69,6 +69,13 @@ t3_usb_ev_t t3_usb_sess_take_event(t3_usb_sess_t *s)
     return (s->online && s->dtr) ? T3_USB_EV_OPEN : T3_USB_EV_CLOSE;
 }
 
+uint32_t t3_usb_sess_turn_pkts(t3_usb_sess_t *s, uint8_t audio_waiting, uint32_t now_ms)
+{
+    if (audio_waiting && (uint32_t)(now_ms - s->turn_ms) < T3_USB_AUDIO_TURN_MS) return 0U;
+    s->turn_ms = now_ms;
+    return audio_waiting ? 1U : T3_USB_PKTS_PER_TURN;
+}
+
 void t3_usb_sess_rx_begin(t3_usb_sess_t *s)
 {
     s->drop      = 0U;

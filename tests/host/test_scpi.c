@@ -1804,7 +1804,11 @@ static uint32_t mix_wait(uint32_t step)
     mix_advance(us);
     return us;
 }
-static uint32_t mix_run(uint32_t budget_us, uint8_t audio_first, uint32_t usb_busy_us, uint32_t *replies)
+/* ble_us: time BLE needs per audio packet (0 = it takes none). turns = 0: USB is served in every turn.
+ * cmds: what the USB host sends, one packet each, before endless queries; they run on ch. */
+static uint32_t mix_run(uint32_t budget_us, uint8_t turns, uint32_t usb_busy_us, uint32_t ble_us,
+                        t3_scpi_chan_t *ch, const char *const *cmds, const uint8_t *rec_state,
+                        uint32_t *replies, uint32_t *stop_us)
 {
     static const t3_usb_io_t io = { mix_try, mix_wait, uep_budget };
     static t3_aud_pkt_slot_t slots[T3_AUD_CAP_TX_Q_CAP];
@@ -1819,42 +1823,70 @@ static uint32_t mix_run(uint32_t budget_us, uint8_t audio_first, uint32_t usb_bu
     s_mix.usb_busy_us = usb_busy_us;
     s_uep.budget_us   = budget_us;
     *replies = 0U;
-    uint8_t burst = 0U;
+    if (stop_us) *stop_us = 0U;
+    mix_advance(1U); /* the first audio packet is waiting */
     while (s_mix.now_us < 20000000U) {
         uint8_t pending = (s_mix.q.head != s_mix.q.tail) ? 1U : 0U;
-        if (!audio_first || !pending) {
-            for (int i = 0; i < 2; i++) { /* PKTS_PER_TURN; the host always has more queries */
-                t3_usb_sess_rx_begin(&s);
-                if (t3_usb_sess_write(&s, &io, reply, (int)sizeof(reply)) == sizeof(reply)) (*replies)++;
+        if (ble_us == 0U) assert(pending);
+        uint32_t pkts = turns ? t3_usb_sess_turn_pkts(&s, pending, s_mix.now_us / 1000U) : T3_USB_PKTS_PER_TURN;
+        for (; pkts > 0U; pkts--) {
+            t3_usb_sess_rx_begin(&s);
+            if (cmds && *cmds) {
+                t3_scpi_chan_feed(ch, (const uint8_t *)*cmds, strlen(*cmds));
+                cmds++;
+                if (*rec_state == (uint8_t)T3_AUD_STATE_IDLE) {
+                    *stop_us = s_mix.now_us;
+                    return s_mix.q.tx_drops;
+                }
             }
+            if (t3_usb_sess_write(&s, &io, reply, (int)sizeof(reply)) == sizeof(reply)) (*replies)++;
         }
         uint8_t out[T3_AUD_CAP_PKT_SIZE], trailer = 0U;
-        if (t3_aud_txq_pop(&s_mix.q, out, (uint16_t)sizeof(out), &trailer) > 0U && ++burst < 4U) {
-            mix_advance(1000U);
+        if (ble_us > 0U && t3_aud_txq_pop(&s_mix.q, out, (uint16_t)sizeof(out), &trailer) > 0U) {
+            mix_advance(ble_us);
         } else {
-            burst = 0U;
             mix_advance(10000U);
         }
     }
     return s_mix.q.tx_drops;
 }
 
-static void test_usb_during_stream(void)
+static void test_usb_during_stream(t3_scpi_chan_t *uch, uint8_t *rec_state)
 {
     static const uint32_t busy_us[] = { 0U, 100U, 1000U, 5000U, 12000U, 20000U, 100000U, 400000U, 900000U };
-    uint32_t n = 0U;
+    /* 53,460 B/s measured idle and 17,565 B/s under full load (t3_audio_cap.c), 238 B per packet */
+    static const uint32_t ble_us[] = { 4450U, 13550U };
+    uint32_t n = 0U, stop_us = 0U;
     uep_reset();
-    /* Without the two limits audio is lost, both with a stalled and with a slow reader */
-    assert(mix_run(T3_USB_TX_BUDGET_US, 0U, 0U, &n) > 0U);
-    assert(mix_run(T3_USB_TX_BUDGET_US, 0U, 100000U, &n) > 0U);
-    for (size_t i = 0; i < sizeof(busy_us) / sizeof(busy_us[0]); i++) {
-        uint32_t lost = mix_run(T3_USB_TX_BUDGET_STREAM_US, 1U, busy_us[i], &n);
-        if (lost) fprintf(stderr, "USB packet every %u us: %u audio packets lost\n", (unsigned)busy_us[i], (unsigned)lost);
-        assert(lost == 0U);
-        if (busy_us[i] == 100U || busy_us[i] == 1000U) assert(n > 100U); /* a reading host gets whole replies */
+    for (size_t b = 0; b < 2U; b++) {
+        /* Without the two limits audio is lost, both with a stalled and with a slow reader */
+        assert(mix_run(T3_USB_TX_BUDGET_US, 0U, 0U, ble_us[b], NULL, NULL, NULL, &n, NULL) > 0U);
+        assert(mix_run(T3_USB_TX_BUDGET_US, 0U, 100000U, ble_us[b], NULL, NULL, NULL, &n, NULL) > 0U);
+        for (size_t i = 0; i < sizeof(busy_us) / sizeof(busy_us[0]); i++) {
+            uint32_t lost = mix_run(T3_USB_TX_BUDGET_STREAM_US, 1U, busy_us[i], ble_us[b], NULL, NULL, NULL, &n, NULL);
+            if (lost) fprintf(stderr, "BLE %u us, USB %u us per packet: %u audio packets lost\n",
+                              (unsigned)ble_us[b], (unsigned)busy_us[i], (unsigned)lost);
+            assert(lost == 0U);
+            if (busy_us[i] == 100U || busy_us[i] == 1000U) assert(n > 100U); /* a reading host gets whole replies */
+        }
+    }
+
+    /* BLE takes nothing, so the audio queue never empties: STOP over USB still works, in a packet of its own,
+     * split over two packets, and behind queries whose replies the host does not read */
+    static const char *const alone[]  = { "AUD:CAP:STOP\n", NULL };
+    static const char *const split[]  = { "AUDio:CAP", "ture:STOP\n", NULL };
+    static const char *const behind[] = { "*IDN?\n", "*IDN?\n", "*IDN?\n", "AUD:CAP:STOP\n", NULL };
+    static const struct { const char *const *cmds; uint32_t pkts; } k[] = { { alone, 1U }, { split, 2U }, { behind, 4U } };
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        for (uint32_t busy = 0U; busy <= 100000U; busy += 100000U) {
+            *rec_state = (uint8_t)T3_AUD_STATE_REC;
+            (void)mix_run(T3_USB_TX_BUDGET_STREAM_US, 1U, busy, 0U, uch, k[i].cmds, rec_state, &n, &stop_us);
+            assert(*rec_state == (uint8_t)T3_AUD_STATE_IDLE);
+            assert(stop_us > 0U && stop_us <= k[i].pkts * (T3_USB_AUDIO_TURN_MS * 1000U + 40000U));
+        }
     }
     uep_reset();
-    g_pass += 13;
+    g_pass += 32;
 }
 
 static void test_usb_sess(void)
@@ -2650,7 +2682,6 @@ int main(int argc, char **argv)
     t3_scpi_chan_t ch;
     t3_scpi_chan_init(&ch, T3_SCPI_CHAN_BLE, cap_write, &cap);
     test_usb_sess();
-    test_usb_during_stream();
 
     /* 1. IEEE 488.2 mandatory commands */
     send_and_expect(&ch, &cap, "*ESE?\n", "0\n"); /* IEEE 488.2 power-on ESE = 0 (R1-18) */
@@ -6814,6 +6845,8 @@ int main(int argc, char **argv)
             send_and_expect(&ch, &cap, "*OPC?\n", "1\n");
             send_and_expect(&uch, &ucap, "E?\n", "32\n");
             send_and_expect(&uch, &ucap, "*ESE 0\n", "");
+
+            test_usb_during_stream(&uch, &mock.aud_state);
 
             /* 47f. OTA staging, audio capture and the BLE benchmark are refused on USB; queries work */
             static const char *const ble_only[] = {

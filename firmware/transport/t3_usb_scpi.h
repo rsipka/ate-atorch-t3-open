@@ -21,7 +21,8 @@ void t3_usb_scpi_on_stop(void);                 /* task_pc.c: start of usb_pause
 /* Called by the "t3_scpi" task. */
 void     t3_usb_scpi_init(void);
 void     t3_usb_scpi_task_init(void);
-uint8_t  t3_usb_scpi_poll(void); /* 1 = more data may be waiting, do not sleep */
+/* audio_waiting: streamed audio is queued for BLE. Returns 1 if more data may be waiting: do not sleep. */
+uint8_t  t3_usb_scpi_poll(uint8_t audio_waiting);
 uint32_t t3_usb_scpi_static_ram_bytes(void);
 
 #ifdef __cplusplus
