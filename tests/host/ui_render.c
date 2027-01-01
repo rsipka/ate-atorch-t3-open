@@ -396,15 +396,16 @@ static void check_home(const char *dir, uint8_t theme)
     CHECK(s_units == 0U);
     handle_tap(120, 116);
     CHECK(s_units == 1U && s_home_layout == T3_HOME_HERO);
-    for (uint8_t i = 1U; i <= T3_BRIGHT_COUNT; i++) { /* [-] stops at the darkest level */
+    CHECK(s_bright == 50U);
+    for (int want = 40, i = 0; i < 6; i++, want -= (want > 10) ? 10 : 0) { /* [-] stops at 10 % */
         handle_tap(20, 152);
         run_ui(2);
-        CHECK(s_bright == ((i < T3_BRIGHT_COUNT) ? i : T3_BRIGHT_COUNT - 1U));
-        CHECK(s_backlight == t3_bright_pct(s_bright) && s_backlight > 0U);
+        CHECK(s_bright == want && s_backlight == want);
     }
-    for (uint8_t i = 0U; i < T3_BRIGHT_COUNT; i++) handle_tap(215, 152);
+    for (int i = 0; i < 12; i++) handle_tap(215, 152);
     run_ui(2);
-    CHECK(s_bright == 0U && s_backlight == 100U);
+    CHECK(s_bright == 100U && s_backlight == 100U);
+    (void)t3_ui_set_bright(T3_BRIGHT_DEFAULT, 1U);
     for (uint8_t i = 1U; i <= T3_SCR_OFF_COUNT; i++) {
         handle_tap(215, 190);
         CHECK(s_scr_off == i % T3_SCR_OFF_COUNT);
@@ -458,7 +459,7 @@ static void check_keys(const char *dir, uint8_t theme)
         CHECK(s_page == ring[i]);
         CHECK(s_spec_mode == ((i == 9U) ? 1U : 0U));
     }
-    CLICK(BR); CHECK(s_page == PAGE_HOME && s_backlight == 100U);
+    CLICK(BR); CHECK(s_page == PAGE_HOME && s_backlight == T3_BRIGHT_DEFAULT);
 
     /* A hold acts while the key is still down, and only once. Short contact dropouts change nothing. */
     s_keys = FN; run_ui(50); CHECK(s_page == PAGE_HOME);
@@ -543,44 +544,44 @@ static void check_keys(const char *dir, uint8_t theme)
 
     /* A hold of Brightness too short for the lock does nothing */
     go_home();
-    HOLD(BR); CHECK(s_backlight == 100U && s_page == PAGE_HOME && !s_local_lock);
+    HOLD(BR); CHECK(s_backlight == T3_BRIGHT_DEFAULT && s_page == PAGE_HOME && !s_local_lock);
 
     /* BRIGHTNESS stops at both ends */
     set_page(PAGE_CFG_DISP);
     CLICK(BR); CLICK(BR); CHECK(s_nav_pos[PAGE_CFG_DISP] == 3U);
     HOLD(FN); CHECK(s_nav_edit);
-    for (int i = 1; i <= 4; i++) { CLICK(BR); CHECK(s_backlight == t3_bright_pct((uint8_t)(i < 4 ? i : 3))); }
-    CLICK(FN); CHECK(s_backlight == 30U);
+    for (int i = 1; i <= 6; i++) { CLICK(BR); CHECK(s_backlight == ((i < 4) ? 50 - 10 * i : 10)); }
     shot(dir, theme, "KEYS_BRIGHT");
-    for (int i = 0; i < 3; i++) CLICK(FN);
-    CHECK(s_backlight == 100U);
+    for (int i = 1; i <= 11; i++) { CLICK(FN); CHECK(s_backlight == ((i < 9) ? 10 + 10 * i : 100)); }
+    for (int i = 0; i < 5; i++) CLICK(BR);
+    CHECK(s_backlight == 50U);
     HOLD(FN); CHECK(!s_nav_edit);
 
     /* SCREEN OFF AFTER: set it to 1 minute with the keys; any press or a popup wakes, and does nothing else */
     go_home();
-    press(0U, 200000); CHECK(s_backlight == 100U); /* NEVER */
+    press(0U, 200000); CHECK(s_backlight == T3_BRIGHT_DEFAULT); /* NEVER */
     s_nav_pos[PAGE_CFG_DISP] = 0U;
     set_page(PAGE_CFG_DISP);
     CLICK(BR); CHECK(s_nav_pos[PAGE_CFG_DISP] == 4U);
     HOLD(FN); CLICK(FN); CLICK(FN); CLICK(BR); HOLD(FN); CHECK(s_scr_off == 1U);
     shot(dir, theme, "KEYS_DISP_OFF");
     go_home();
-    CLICK(FN); press(0U, 58000); CHECK(s_backlight == 100U && s_page == PAGE_GRAPH_VI);
-    CLICK(FN); press(0U, 58000); CHECK(s_backlight == 100U && s_page == PAGE_GRAPH_VP);
+    CLICK(FN); press(0U, 58000); CHECK(s_backlight == T3_BRIGHT_DEFAULT && s_page == PAGE_GRAPH_VI);
+    CLICK(FN); press(0U, 58000); CHECK(s_backlight == T3_BRIGHT_DEFAULT && s_page == PAGE_GRAPH_VP);
     press(0U, 3000);   CHECK(s_backlight == 0U);
     press(0U, 100000); CHECK(s_backlight == 0U);
-    s_bright = 1U;
-    press(FN, 2500); CHECK(s_backlight == 60U && s_page == PAGE_GRAPH_VP && !s_zdlg.active);
-    s_bright = 0U;
+    s_bright = 70U;
+    press(FN, 2500); CHECK(s_backlight == 70U && s_page == PAGE_GRAPH_VP && !s_zdlg.active);
+    s_bright = T3_BRIGHT_DEFAULT;
     go_home();
     press(0U, 61000); CHECK(s_backlight == 0U);
-    press(FN | BR, 3200); CHECK(s_uboots == 1 && s_backlight == 100U); /* both keys always work */
+    press(FN | BR, 3200); CHECK(s_uboots == 1 && s_backlight == T3_BRIGHT_DEFAULT); /* both keys always work */
     s_uboots = 0;
     press(0U, 61000); CHECK(s_backlight == 0U);
-    press(BR, 2500); CHECK(s_backlight == 100U && !s_local_lock);
+    press(BR, 2500); CHECK(s_backlight == T3_BRIGHT_DEFAULT && !s_local_lock);
     press(0U, 61000); CHECK(s_backlight == 0U);
-    s_popup_text = "HELLO"; run_ui(5); CHECK(s_backlight == 100U);
-    press(0U, 70000); CHECK(s_backlight == 100U);
+    s_popup_text = "HELLO"; run_ui(5); CHECK(s_backlight == T3_BRIGHT_DEFAULT);
+    press(0U, 70000); CHECK(s_backlight == T3_BRIGHT_DEFAULT);
     press(BR, 2500); CHECK(s_popup_text == NULL && s_page == PAGE_HOME && !s_local_lock);
     CLICK(FN); CHECK(s_page == PAGE_GRAPH_VI);
     s_scr_off = 0U;
@@ -591,9 +592,9 @@ static void check_keys(const char *dir, uint8_t theme)
     run_ui(60);  CHECK(s_lock_was_vis && !s_local_lock);
     shot(dir, theme, "KEYS_LOCK_HOLD");
     s_keys = 0U; run_ui(20); CHECK(!s_lock_was_vis && !s_local_lock);
-    press(BR, 5000); CHECK(s_local_lock && !s_lock_was_vis && s_page == PAGE_HOME && s_backlight == 100U);
+    press(BR, 5000); CHECK(s_local_lock && !s_lock_was_vis && s_page == PAGE_HOME && s_backlight == T3_BRIGHT_DEFAULT);
     CLICK(FN); HOLD(FN); CLICK(BR); press(FN, 3500);
-    CHECK(s_local_lock && s_page == PAGE_HOME && s_backlight == 100U && !s_zdlg.active);
+    CHECK(s_local_lock && s_page == PAGE_HOME && s_backlight == T3_BRIGHT_DEFAULT && !s_zdlg.active);
     s_blocked = 0;
     press(BR, 2200); CHECK(!s_local_lock && s_blocked == 0);
     /* In a menu the hold goes back first */
@@ -614,7 +615,7 @@ static void check_keys(const char *dir, uint8_t theme)
     /* Lock from the host: keys only blink the padlock, 3 s of Function unlock */
     go_home();
     s_locked = 1;
-    CLICK(FN); HOLD(BR); CHECK(s_page == PAGE_HOME && s_backlight == 100U && s_locked);
+    CLICK(FN); HOLD(BR); CHECK(s_page == PAGE_HOME && s_backlight == T3_BRIGHT_DEFAULT && s_locked);
     press(FN, 2800); CHECK(s_locked);
     press(FN, 3200); CHECK(!s_locked && s_page == PAGE_HOME);
 
@@ -880,8 +881,8 @@ static void check_input(void)
 
         /* Display off after 1 minute, at 30 % brightness */
         PLAY("never", PAGE_HOME, 0U, NULL, { 2000000U, UP, 0, 0U });
-        CHECK(s_backlight == 100U);
-        (void)t3_ui_set_bright(2U, 1U);
+        CHECK(s_backlight == 50U);
+        (void)t3_ui_set_bright(30U, 1U);
         (void)t3_ui_set_scr_off(1U, 1U);
         PLAY("input keeps it on", PAGE_HOME, 0U, NULL, { 50000U, UP, 0, 0U }, { 80U, 120, 5, 0U }, { 50000U, UP, 0, 0U });
         CHECK(s_backlight == 30U);
@@ -914,7 +915,7 @@ static void check_input(void)
         PLAY("the install screen wakes it", PAGE_HOME, 62000U, ev_install, DARK, { 2000U, UP, 0, 0U });
         CHECK(s_ota_committing_ui && s_backlight == 30U && s_install_lit);
         s_ota_committing_ui = 0U;
-        (void)t3_ui_set_bright(0U, 1U);
+        (void)t3_ui_set_bright(T3_BRIGHT_DEFAULT, 1U);
         (void)t3_ui_set_scr_off(0U, 1U);
     }
     play_end();

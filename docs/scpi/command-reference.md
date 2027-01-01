@@ -100,6 +100,8 @@
 | `DISPlay:THEMe:CATalog?` | Comma-separated theme names, in number order (`CLASSIC,BLACK,DARK,LIGHT,AMBER,GREEN,VIOLET`) | — |
 | `DISPlay:UNITs <ON\|OFF\|1\|0>` | Show (default) or hide the `V` / `A` / `W` letters on `HOME`. Saved like the theme. Logs `CFG_UNITS` on change. | `-224` invalid |
 | `DISPlay:UNITs?` | `1` or `0` | `-200` |
+| `DISPlay:BRIGhtness <10..100>` | Screen brightness in percent, rounded to steps of `10`; also `MIN`, `MAX`, `DEF` (`50`). Does not wake a dark screen. Saved like the theme. Logs `CFG_BRIGHT` on change. Below `100` the backlight is PWM-driven, which can add `10` and `20 kHz` tones to microphone readings. | `-222` out of range |
+| `DISPlay:BRIGhtness?` | `10`..`100` | `-200` |
 | `DISPlay:TEXT[:DATA] "<text>"[,<seconds>[,<vib_ms>]]` | Show modal operator popup overlay. `text`: printable ASCII (`0x20..0x7E`), up to 4 lines of up to **24** chars separated by `\|` (quote the text if it contains `,` or `;`). Rendered uppercase in `7×10`; `` ` `` `{` `}` `~` render blank. `seconds`: `0..600` (default `0`): counts down in amber, then green `GO`; `0` shows `GO` at once (no `POPUP_GO`, no GO pulse). `vib_ms`: `0..500` (default `0`): motor pulse with `blank_vib=1` on show and at `GO`. Replaces any active popup and resets `ACK=0`. Logs `POPUP_SHOW` (`v1=seconds`, `v2=vib_ms`) and `POPUP_GO` (`v1=vib_ms`). Survives BLE disconnect. `*RST` closes it and resets `ACK=0`. Any tap or swipe closes it, is consumed, sets `ACK=1`, logs `POPUP_ACK`. | `-109` missing text; `-102` unbalanced quote; `-131` unit suffix on numeric arg; `-224` empty or non-printable text; `-222` more than 4 lines, line > 24 chars, `seconds` > 600, `vib_ms` > 500; `-104` if `seconds`/`vib_ms` are quoted |
 | `DISPlay:TEXT?` | `<ACTIVE 0\|1>,<REM_S>,<ACK 0\|1>` | `-200` |
 | `DISPlay:TEXT:CLEar` | Close active popup without setting `ACK` (logs `POPUP_CLR`, `v1=0`, only if a popup was open) | `-200` |
@@ -340,7 +342,7 @@ Tags are at most 11 characters. All 68 tags in firmware:
 | `CFG_THEME` | `SYS` | `6` | theme number `0..5` | `0`=SCPI, `1`=UI |
 | `CFG_FONT` | `SYS` | `6` | `0`=PIXEL, `1`=SMOOTH | `0`=SCPI, `1`=UI |
 | `CFG_UNITS` | `SYS` | `6` | `0`=hidden, `1`=shown | `0`=SCPI, `1`=UI |
-| `CFG_BRIGHT` | `SYS` | `6` | brightness: `0`=100 %, `1`=60 %, `2`=30 %, `3`=10 % | `1`=UI |
+| `CFG_BRIGHT` | `SYS` | `6` | brightness in percent | `0`=SCPI, `1`=UI |
 | `CFG_SCROFF` | `SYS` | `6` | screen off time: `0`=never, `1`..`5`=1, 2, 5, 10, 30 min | `1`=UI |
 | `CFG_UI_ERR` | `SYS` | `4` | `-1` = display settings could not be saved | failed tries: `1` = will retry, `5` = gave up until the next change |
 | `USB_HID_ADV` | `SYS` | `5` | `0`=boot, `1`=live attach | `0` (`usb_otg_online(0) == SLAVE_MODE`) |

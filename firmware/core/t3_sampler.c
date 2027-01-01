@@ -2789,6 +2789,17 @@ static int ops_get_units(void *ctx, uint8_t *on)
     *on = t3_ui_get_units();
     return 0;
 }
+static int ops_set_bright(void *ctx, uint8_t pct)
+{
+    (void)ctx;
+    return t3_ui_set_bright(pct, 0U);
+}
+static int ops_get_bright(void *ctx, uint8_t *pct)
+{
+    (void)ctx;
+    *pct = t3_ui_get_bright();
+    return 0;
+}
 
 static int ops_time_set_date(void *ctx, int32_t y, int32_t mo, int32_t d)
 {
@@ -4694,6 +4705,8 @@ static const t3_meas_ops_t s_sampler_ops = {
     .get_theme            = ops_get_theme,
     .set_units            = ops_set_units,
     .get_units            = ops_get_units,
+    .set_bright           = ops_set_bright,
+    .get_bright           = ops_get_bright,
     .fs_get_status        = ops_fs_get_status,
     .fs_catalog           = ops_fs_catalog,
     .fs_read_hex          = ops_fs_read_hex,

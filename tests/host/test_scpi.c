@@ -236,6 +236,7 @@ typedef struct {
     uint8_t            home_layout;
     uint8_t            theme;
     uint8_t            units;
+    uint8_t            bright;
     t3_time_state_t    time_st;
     uint32_t           now_raw_ms;
     t3_evlog_t         evlog;
@@ -1072,6 +1073,8 @@ static int mock_get_home_layout(void *ctx, uint8_t *layout)
 static int mock_set_theme(void *ctx, uint8_t theme) { ((mock_state_t *)ctx)->theme = theme; return 0; }
 static int mock_get_theme(void *ctx, uint8_t *theme) { *theme = ((mock_state_t *)ctx)->theme; return 0; }
 static int mock_set_units(void *ctx, uint8_t on) { ((mock_state_t *)ctx)->units = on; return 0; }
+static int mock_set_bright(void *ctx, uint8_t pct) { if (!t3_bright_ok(pct)) return -1; ((mock_state_t *)ctx)->bright = pct; return 0; }
+static int mock_get_bright(void *ctx, uint8_t *pct) { *pct = ((mock_state_t *)ctx)->bright; return 0; }
 static int mock_get_units(void *ctx, uint8_t *on) { *on = ((mock_state_t *)ctx)->units; return 0; }
 
 static int mock_diag_i2c_scan(void *ctx, uint8_t bus, char *buf, size_t cap)
@@ -1694,6 +1697,8 @@ static const t3_meas_ops_t s_mock_ops = {
     .get_theme            = mock_get_theme,
     .set_units            = mock_set_units,
     .get_units            = mock_get_units,
+    .set_bright           = mock_set_bright,
+    .get_bright           = mock_get_bright,
     .fs_get_status        = mock_fs_get_status,
     .fs_catalog           = mock_fs_catalog,
     .fs_read_hex          = mock_fs_read_hex,
@@ -1818,6 +1823,7 @@ static void init_mock_defaults(mock_state_t *m)
     m->rot_active_deg      = 0;
     m->home_layout         = T3_HOME_DEFAULT;
     m->units               = T3_UNITS_DEFAULT;
+    m->bright              = T3_BRIGHT_DEFAULT;
     m->theme               = T3_THEME_DEFAULT;
     g_t3_dbg_level         = 0U;
 }
@@ -6905,6 +6911,26 @@ int main(int argc, char **argv)
                 send_and_expect(&ch, &cap, "DISP:UNIT 2\n", "");
                 send_and_expect(&ch, &cap, "SYST:ERR?\n", "-224,\"Illegal parameter value\"\n");
 
+                /* Brightness */
+                send_and_expect(&ch, &cap, "DISP:BRIG?\n", "50\n");
+                send_and_expect(&ch, &cap, "DISPlay:BRIGhtness 100\n", "");
+                send_and_expect(&ch, &cap, "*RST\n", "");
+                send_and_expect(&ch, &cap, "DISP:BRIG?\n", "100\n");
+                send_and_expect(&ch, &cap, "DISP:BRIG 34\n", "");
+                send_and_expect(&ch, &cap, "DISP:BRIG?\n", "30\n");
+                send_and_expect(&ch, &cap, "DISP:BRIG 99\n", "");
+                send_and_expect(&ch, &cap, "DISP:BRIG?\n", "100\n");
+                send_and_expect(&ch, &cap, "DISP:BRIG 10\n", "");
+                send_and_expect(&ch, &cap, "DISP:BRIG?\n", "10\n");
+                send_and_expect(&ch, &cap, "DISP:BRIG DEF\n", "");
+                send_and_expect(&ch, &cap, "DISP:BRIG?\n", "50\n");
+                send_and_expect(&ch, &cap, "SYST:ERR?\n", "0,\"No error\"\n");
+                send_and_expect(&ch, &cap, "DISP:BRIG 0\n", "");
+                send_and_expect(&ch, &cap, "SYST:ERR?\n", "-222,\"Data out of range\"\n");
+                send_and_expect(&ch, &cap, "DISP:BRIG 101\n", "");
+                send_and_expect(&ch, &cap, "SYST:ERR?\n", "-222,\"Data out of range\"\n");
+                send_and_expect(&ch, &cap, "DISP:BRIG?\n", "50\n");
+
                 /* Invalid tokens rejected with -224 */
                 send_and_expect(&ch, &cap, "DISP:HOME MINMA\n", "");
                 send_and_expect(&ch, &cap, "SYST:ERR?\n", "-224,\"Illegal parameter value\"\n");
@@ -7076,11 +7102,11 @@ int main(int argc, char **argv)
 
                 uint8_t rec[T3_UI_CFG_REC_BYTES];
                 t3_ui_cfg_t c, want;
-                for (uint8_t i = 0U; i < T3_HOME_COUNT * 2U * T3_SCR_OFF_COUNT * T3_BRIGHT_COUNT; i++) {
+                for (uint32_t i = 0U; i < T3_HOME_COUNT * 2U * T3_SCR_OFF_COUNT * 10U; i++) {
                     want = (t3_ui_cfg_t){ T3_THEME_BLACK, (uint8_t)(i % T3_HOME_COUNT),
                                           (uint8_t)(i / T3_HOME_COUNT % 2U),
                                           (uint8_t)(i / (T3_HOME_COUNT * 2U) % T3_SCR_OFF_COUNT),
-                                          (uint8_t)(i / (T3_HOME_COUNT * 2U * T3_SCR_OFF_COUNT)) };
+                                          (uint8_t)(10U + 10U * (i / (T3_HOME_COUNT * 2U * T3_SCR_OFF_COUNT))) };
                     memset(&c, 9, sizeof(c));
                     t3_ui_cfg_encode(&want, rec);
                     assert((rec[6] & 1U) == 0U); /* bit 0 always written as 0 */
@@ -7105,10 +7131,13 @@ int main(int argc, char **argv)
                 t3_ui_cfg_encode(&want, rec);
                 assert(t3_ui_cfg_decode(rec, &c) == -1);
                 want.scr_off = 0U;
-                want.bright  = T3_BRIGHT_COUNT;
+                want.bright  = 110U;
                 t3_ui_cfg_encode(&want, rec);
                 assert(t3_ui_cfg_decode(rec, &c) == -1);
-                want.bright  = 0U;
+                want.bright  = T3_BRIGHT_DEFAULT;
+                want.theme   = T3_THEME_DARK;
+                t3_ui_cfg_encode(&want, rec);
+                assert(rec[5] == T3_THEME_DARK && rec[6] < 16U); /* defaults: readable by older firmware */
 
                 /* Unknown record version and unused bits */
                 want.home    = T3_HOME_BIG;
@@ -8228,8 +8257,8 @@ int main(int argc, char **argv)
         assert(t3_fs_boot_mount(&s_osim.fs) == 0);
         {
             /* UI choices file: missing, written, rewritten, read back */
-            const t3_ui_cfg_t c1 = { T3_THEME_LIGHT, T3_HOME_HERO, 1U, 5U, 3U };
-            const t3_ui_cfg_t c2 = { T3_THEME_BLACK, T3_HOME_BIG, 0U, 0U, 0U };
+            const t3_ui_cfg_t c1 = { T3_THEME_LIGHT, T3_HOME_HERO, 1U, 5U, 100U };
+            const t3_ui_cfg_t c2 = { T3_THEME_BLACK, T3_HOME_BIG, 0U, 0U, 50U };
             t3_ui_cfg_t c;
             assert(t3_ui_cfg_load(&s_osim.fs, &c) == -1);
             assert(t3_ui_cfg_save(&s_osim.fs, &c1) == 0);
