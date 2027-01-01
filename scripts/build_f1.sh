@@ -15,10 +15,11 @@
 #   CLEAN=0|1              Run make clean before compiling (default: 0)
 #   ALLOW_UNPINNED_REF=0|1 Bypass .ref/Open-Atorch-T3 commit pin check (default: 0)
 #   CONTAINER_ENGINE=docker|podman  Container engine (default: docker if installed, else podman)
+#   T3_MIRROR_DIR=<dir>    Local mirror made by scripts/mirror_deps.sh (default: .ref/mirror)
 set -euo pipefail
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 0
 fi
 
@@ -54,6 +55,8 @@ elif [[ "${ALLOW_UNPINNED_REF}" != "1" ]]; then
     echo "[build_f1] Clone Open-Atorch-T3 and checkout ${EXPECTED_REF_SHA} (or set ALLOW_UNPINNED_REF=1)." >&2
     exit 1
 fi
+
+MIRROR_DIR="${T3_MIRROR_DIR:-${REPO_ROOT}/.ref/mirror}"
 
 ENGINE="${CONTAINER_ENGINE:-}"
 if [[ -z "${ENGINE}" ]]; then
@@ -92,13 +95,33 @@ if [[ "${ENGINE}" == "podman" && "${EUID}" -ne 0 ]]; then
     fi
 fi
 
+if [[ ! -f "${REF_DIR}/sdk/ac707n/SDK/Makefile" && -f "${MIRROR_DIR}/sdk/ac707n/.sdk-complete" ]]; then
+    echo "[build_f1] Copying the SDK from local mirror ${MIRROR_DIR}..."
+    mkdir -p "${REF_DIR}/sdk/ac707n"
+    cp -a "${MIRROR_DIR}/sdk/ac707n/." "${REF_DIR}/sdk/ac707n/"
+fi
+
 python3 "${REPO_ROOT}/scripts/fetch_sdk.py" --verify-only --dest "${REF_DIR}/sdk/ac707n"
 
 python3 "${REPO_ROOT}/scripts/apply_f1_overlay.py"
 
 if ! "${ENGINE}" image inspect t3-ac707n-builder:latest >/dev/null 2>&1; then
     echo "[build_f1] Building pinned ${ENGINE} image t3-ac707n-builder:latest..."
-    "${ENGINE}" build --platform linux/amd64 -t t3-ac707n-builder:latest -f "${REPO_ROOT}/docker/Dockerfile.builder" "${REPO_ROOT}/docker"
+    BUILD_ARGS=()
+    # "podman build" can mount the mirror; "docker build" cannot, so Docker downloads the archives.
+    if [[ "${ENGINE}" == "podman" ]]; then
+        for name in TOOLCHAIN POSTBUILD; do
+            url="$(sed -n "s/^ARG JIELI_${name}_URL=\"\(.*\)\"$/\1/p" "${REPO_ROOT}/docker/Dockerfile.builder")"
+            if [[ -n "${url}" && -f "${MIRROR_DIR}/${url##*/}" ]]; then
+                echo "[build_f1] Using mirrored ${url##*/}"
+                BUILD_ARGS+=(--build-arg "JIELI_${name}_URL=file:///mirror/${url##*/}")
+            fi
+        done
+        if (( ${#BUILD_ARGS[@]} )); then
+            BUILD_ARGS+=(-v "$(cd "${MIRROR_DIR}" && pwd):/mirror:ro")
+        fi
+    fi
+    "${ENGINE}" build --platform linux/amd64 ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} -t t3-ac707n-builder:latest -f "${REPO_ROOT}/docker/Dockerfile.builder" "${REPO_ROOT}/docker"
 fi
 
 CLEAN_CMD=""

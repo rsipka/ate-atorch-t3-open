@@ -118,6 +118,23 @@ CONTAINER_ENGINE=podman scripts/build_f1.sh
 
 Podman keeps its own images, so the first run builds the image again. If an earlier Docker build left root-owned files in `.ref/Open-Atorch-T3`, the script stops and prints the `chown` command to run. `scripts/build_ref_meter.sh` still requires Docker Compose.
 
+#### Keeping a local mirror of the JieLi files
+
+```bash
+scripts/mirror_deps.sh
+```
+
+This saves the SHA-256-pinned toolchain archives and an untouched copy of the SDK in `.ref/mirror` (set `T3_MIRROR_DIR` to use another folder). `scripts/build_f1.sh` copies the SDK from there when `.ref/Open-Atorch-T3/sdk/ac707n` has none, and `podman build` uses the mirrored archives. `docker build` still downloads them.
+
+The Ubuntu base image and its packages are not in the mirror. To rebuild with no network at all, also save the finished builder image:
+
+```bash
+podman save -o .ref/mirror/t3-ac707n-builder.tar localhost/t3-ac707n-builder:latest
+podman load -i .ref/mirror/t3-ac707n-builder.tar   # restore
+```
+
+Keep the mirror private: these are vendor files.
+
 ### Step 5 — Direct-USB Readback-Verified Flash
 
 ```bash
