@@ -4700,7 +4700,7 @@ static __attribute__((noinline)) void ui_task(void *priv)
     os_sem_create(&s_lcd_done_sem, 0);
     dbi_var.dbi_callback = lcd_dma_done_cb;
     s_lcd_sem_ready = 1U;
-    s_bl_restore = 1U; /* P2-02: 100% is DC; less is PWM, which couples 10/20 kHz into the mic ADC */
+    s_bl_restore = 1U; /* P2-02: 100% is DC; less is PWM (48 kHz), which can couple into the mic ADC */
     apply_lcd_rotation(0);
 
     uint32_t tick = 0;

@@ -99,7 +99,7 @@
 | `DISPlay:THEMe:CATalog?` | Comma-separated theme names, in number order (`CLASSIC,BLACK,DARK,LIGHT,AMBER,GREEN,VIOLET`) | — |
 | `DISPlay:UNITs <ON\|OFF\|1\|0>` | Show (default) or hide the `V` / `A` / `W` letters on `HOME`. Saved like the theme. Logs `CFG_UNITS` on change. | `-224` invalid |
 | `DISPlay:UNITs?` | `1` or `0` | `-200` |
-| `DISPlay:BRIGhtness <10..100>` | Screen brightness in percent, rounded to steps of `10`; also `MIN`, `MAX`, `DEF` (`50`). Does not wake a dark screen. Saved like the theme. Logs `CFG_BRIGHT` on change. Below `100` the backlight is PWM-driven, which can add `10` and `20 kHz` tones to microphone readings. | `-222` out of range |
+| `DISPlay:BRIGhtness <10..100>` | Screen brightness in percent, rounded to steps of `10`; also `MIN`, `MAX`, `DEF` (`50`). Does not wake a dark screen. Saved like the theme. Logs `CFG_BRIGHT` on change. Below `100` the backlight is PWM-driven at `48 kHz`, above hearing; its effect on microphone readings has not been measured. | `-222` out of range |
 | `DISPlay:BRIGhtness?` | `10`..`100` | `-200` |
 | `DISPlay:TIMeout <0\|1\|2\|5\|10\|30>` | Turn the screen off after this many minutes without touch or key press; `0` = never. Also `MIN` (`0`), `MAX` (`30`), `DEF` (`0`). Counts from the last touch or key press, not from the command, and does not wake a dark screen. Saved like the theme. Logs `CFG_SCROFF` on change. | `-224` other number of minutes; `-222` out of `0..30` |
 | `DISPlay:TIMeout?` | `0`, `1`, `2`, `5`, `10`, or `30` | `-200` |
