@@ -6,8 +6,8 @@
  * The build targets the T3 unless T3_MODEL_XT369P or T3_MODEL_B50 is defined
  * (MODEL=XT369P or MODEL=B50 scripts/build_f1.sh).
  * XT369P values come from disassembling its stock V2.0.3 firmware; voltage, current direction and
- * a 1 A load were checked on one meter. B50 values come from its stock V2.0.2 firmware and have
- * not been checked on a meter yet. The host scripts recognise a build by the
+ * a 1 A load were checked on one meter. B50 values come from its stock V2.0.2 firmware;
+ * only its current direction was checked on a meter. The host scripts recognise a build by the
  * "ATORCH,<model>," text of its *IDN? reply.
  */
 #ifndef T3_MODEL_H
@@ -43,7 +43,7 @@
 #define T3_MODEL_DEADBAND_UA    1000U       /* as stock */
 #define T3_MODEL_HAS_USB_DATA   0           /* no D+/D- inputs; a port C pin is a model strap */
 #define T3_MODEL_BARO_SETS_DIR  0
-#define T3_MODEL_I_REVERSED     1U          /* stock reads the shunt like the XT369P */
+#define T3_MODEL_I_REVERSED     0U          /* checked on a meter: opposite to the XT369P */
 #define T3_MODEL_ACC_XZ_SIGN    1           /* not known yet: check LEVEL on a meter */
 #define T3_MODEL_GRAPH_VI_DIV   2           /* 1 mV steps would clip at 65.5 V */
 #define T3_MODEL_GRAPH_P_DIV    25U         /* up to 1.6 kW */

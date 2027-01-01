@@ -18,12 +18,14 @@
 #define WANT_I_TXT  "16.9"
 #define WANT_P_TXT  "144"
 #define WANT_DB_UA  1000U
+#define WANT_REV    0U
 #else
 #define WANT_NAME   "XT369P"
 #define WANT_I_UA   54680000
 #define WANT_I_TXT  "54.6"
 #define WANT_P_TXT  "466"
 #define WANT_DB_UA  2000U
+#define WANT_REV    1U
 #endif
 
 static int32_t derive_mw(const int32_t *raw, uint8_t mask, bool *valid, void *ctx)
@@ -97,10 +99,10 @@ int main(void)
     t3_fmt_val6(i, s, sizeof(s));                          assert(strncmp(s, WANT_I_TXT, 4) == 0);
     t3_fmt_val6(((int64_t)v * i) / 1000000, s, sizeof(s)); assert(strncmp(s, WANT_P_TXT, 3) == 0);
 
-    /* The current is reversed whatever the barometer type; the manual setting still overrides it */
+    /* The current direction does not depend on the barometer type; the manual setting still overrides it */
     for (uint8_t board = T3_BOARD_UNKNOWN; board <= T3_BOARD_ENS220; board++) {
-        assert(t3_meas_i_reverse_auto(board) == 1U);
-        assert(t3_meas_i_reverse_eff(T3_I_REV_AUTO, t3_meas_i_reverse_auto(board)) == 1U);
+        assert(t3_meas_i_reverse_auto(board) == WANT_REV);
+        assert(t3_meas_i_reverse_eff(T3_I_REV_AUTO, t3_meas_i_reverse_auto(board)) == WANT_REV);
         assert(t3_meas_i_reverse_eff(T3_I_REV_OFF, t3_meas_i_reverse_auto(board)) == 0U);
         assert(t3_meas_i_reverse_eff(T3_I_REV_ON, t3_meas_i_reverse_auto(board)) == 1U);
     }

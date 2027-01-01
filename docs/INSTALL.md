@@ -253,9 +253,9 @@ After flashing, compare voltage, current and current direction with a trusted me
 
 ---
 
-## 6c. ATORCH / Brihere B50 (Experimental, Not Yet Tested on a Meter)
+## 6c. ATORCH / Brihere B50 (Experimental)
 
-The B50 (DC 5.5 mm plugs, 80 V, 6 A) uses the D5P board without touch. It needs its own build: **never flash a T3 or XT369P build or template on it, or the other way round.** Scaling, current direction and key pins come from its stock `V2.0.2` firmware. The screens are worked with the two keys, see [USER-GUIDE.md](USER-GUIDE.md) §10. The steps are the same as for the XT369P:
+The B50 (DC 5.5 mm plugs, 80 V, 6 A) uses the D5P board without touch. It needs its own build: **never flash a T3 or XT369P build or template on it, or the other way round.** Scaling and key pins come from its stock `V2.0.2` firmware; the current direction was checked on a meter. The screens are worked with the two keys, see [USER-GUIDE.md](USER-GUIDE.md) §10. The steps are the same as for the XT369P:
 
 ```bash
 dd if=<b50_backup.bin> of=.ref/b50_stock_v202_138000.bin bs=4096 count=312 status=none

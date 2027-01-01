@@ -43,10 +43,10 @@ static inline void t3_keys_ignore(t3_keys_t *k)
     k->open   = 0U;
 }
 
-/* How long the current key is down, 0 if none counts. */
+/* How long the current key is down, 0 if none counts. Contact bounce does not interrupt it. */
 static inline uint32_t t3_keys_held_ms(const t3_keys_t *k, uint32_t now_ms)
 {
-    return (k->key && !k->open && !k->ignore) ? (uint32_t)(now_ms - k->down_ms) : 0U;
+    return (k->key && !k->ignore && k->fired != 2U) ? (uint32_t)(now_ms - k->down_ms) : 0U;
 }
 
 /* Call on every input poll. k->key tells which key a PRESS, CLICK or HOLD belongs to. */

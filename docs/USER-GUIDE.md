@@ -11,7 +11,21 @@ This guide describes every on-device screen, touch gesture, footer bar, and phys
 |---|---|
 | **Left button (`PA11`)** | Cycle to the next screen (`HOME → V+I → V+P → I+P → USB/TEMP → RIPPLE → VIB → ATT → MIC → SPEC → BARO → ABOUT → DIAG`) |
 | **Right button (`PB07`)** | Context zero: **BARO** = zero relative altitude (QNH); **ATT** = toggle orientation tare (`ZERO` / clear `REL`); **`HELP` topic** = scroll down; **all other pages** = current zero, after confirmation ([below](#current-zero-confirmation)) |
+| **Hold the left button for `2 s`** | Lock or unlock the screen ([below](#screen-lock)) |
 | **Both buttons together** | **Reboot into `BR35UBOOT1.00` bootloader** (`t3_bsp_enter_uboot()`). The display stops updating until flashed or power-cycled. |
+
+### Screen Lock
+Hold the left button (the one that switches pages) alone for `2 s` to lock the meter, and again for `2 s` to unlock it. The page is back at once, without a message; the red padlock shows that the meter is locked.
+
+![Holding the button, locked, a blocked tap](images/ui/screen_lock.png)
+
+- While locked, taps, swipes and single button presses only make the red padlock in the top bar blink. Measuring, logging, BLE and the display carry on.
+- After `0.5 s` a bar shows how long to keep holding. Let go early to cancel.
+- A short press still steps to the next page, but only when you let go, so holding stays on the same page.
+- **Both buttons together still reboot into the bootloader while locked.** Use the left button alone.
+- The lock is off after a restart. It cannot be set while `SYSTem:LOCK` or a busy operation already locks the meter. `SYSTem:LOCK OFF`, `*RST`, a BLE disconnect and the `3 s` screen hold do not clear it. `SYSTem:LOCK:REASon?` reports it as `LOCAL`.
+- Over SCPI, `SYSTem:LOCK:SCReen ON|OFF` sets and clears the same lock. Locking this way also shows `SCREEN LOCKED` and how to unlock for `2 s`. Touching a locked screen for `3 s` shows the same.
+- A touch still answers a `DISPlay:TEXT` popup.
 
 ### Current Zero Confirmation
 `ZERO` on `HOME`, `ZERO I` in `SETTINGS`, and the right button open a `ZERO CURRENT?` dialog. Remove the load first, otherwise its current becomes the new zero.
@@ -259,13 +273,15 @@ The B50 has no touch. The footer shows what a click / a hold (`0.6 s`) of each k
 
 | Screen | `FN` click | `FN` hold | `BR` click | `BR` hold |
 |---|---|---|---|---|
-| **`HOME`, other pages** | Next page | `HOME`, `RIPPLE`: open `MENU`. Graphs: pause. `ATT`, `BARO`: zero. `ABOUT`: open `HELP`. `MIC`, `SPEC`, `VIB` when off: settings | Brightness (100 / 60 / 30 / 10 %) | Screen off; any key turns it on again |
+| **`HOME`, other pages** | Next page | `HOME`, `RIPPLE`: open `MENU`. Graphs: pause. `ATT`, `BARO`: zero. `ABOUT`: open `HELP`. `MIC`, `SPEC`, `VIB` when off: settings | Brightness (100 / 60 / 30 / 10 %) | — |
 | **Menus and settings** | Next item | Select, or start editing a value | Previous item | Back |
 | **Editing a value** (amber frame) | `+` | Done | `-` | Done |
 | **Paused graph** | Cursor right | Live again | Cursor left | Live again |
 | **`HELP` topic** | Scroll down | Back | Scroll up | Back |
 
-- **Zero the current:** `SETTINGS` → `ZERO I`, then hold `FN` for `1 s`. `BR` cancels.
+- **Zero the current:** hold `FN` on `HOME` for `2 s` (the menu opens on the way), or use `SETTINGS` → `ZERO I`. Let go, then hold `FN` again for `1 s`. `BR` cancels.
+- **Lock the keys:** hold `BR` for `2 s`, and again to unlock. A bar shows the progress after `1 s`. In menus the same hold goes back first.
+- **Display off:** `SETTINGS` → `DISPLAY` → `DISPLAY OFF AFTER`: never (default), 1, 2, 5, 10 or 30 minutes without a key press. Measuring goes on. Any key or a message turns the display on again; that key press does nothing else. The setting is saved.
 - **Time window of the graphs:** `GRAPHS` → `TIME`.
 - **Bootloader:** both keys for `3 s`. Shorter presses of both do nothing.
 - **Remote lock:** hold `FN` for `3 s` to unlock.

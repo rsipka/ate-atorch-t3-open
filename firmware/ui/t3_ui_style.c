@@ -246,24 +246,32 @@ void t3_smooth_draw(uint16_t *buf, int strip_w, int strip_h, int x, int y,
 
 /* --- Saved choice --- */
 
-/* Byte 5 = theme; byte 6: bit 0 = reserved (0 on save, ignored on load), bits 1-2 = HOME layout, bit 3 = units */
+uint8_t t3_scr_off_min(uint8_t idx)
+{
+    static const uint8_t k_min[T3_SCR_OFF_COUNT] = { 0U, 1U, 2U, 5U, 10U, 30U };
+    return k_min[idx % T3_SCR_OFF_COUNT];
+}
+
+/* Byte 5 = theme; byte 6: bit 0 = reserved (0 on save, ignored on load), bits 1-2 = HOME layout, bit 3 = units,
+ * bits 4-6 = display off time */
 void t3_ui_cfg_encode(const t3_ui_cfg_t *cfg, uint8_t out[T3_UI_CFG_REC_BYTES])
 {
     out[0] = 'T'; out[1] = '3'; out[2] = 'U'; out[3] = 'I';
     out[4] = 2U; /* record version */
     out[5] = cfg->theme;
-    out[6] = (uint8_t)(((cfg->home & 3U) << 1) | (cfg->units ? 8U : 0U));
+    out[6] = (uint8_t)(((cfg->home & 3U) << 1) | (cfg->units ? 8U : 0U) | ((cfg->scr_off & 7U) << 4));
     out[7] = t3_log_crc8(out, 7U);
 }
 
 int t3_ui_cfg_decode(const uint8_t rec[T3_UI_CFG_REC_BYTES], t3_ui_cfg_t *cfg)
 {
     if (!rec || !cfg) return -1;
-    if (memcmp(rec, "T3UI", 4U) != 0 || rec[4] != 2U || rec[7] != t3_log_crc8(rec, 7U) || rec[6] > 15U) {
+    if (memcmp(rec, "T3UI", 4U) != 0 || rec[4] != 2U || rec[7] != t3_log_crc8(rec, 7U) || rec[6] > 127U) {
         return -1;
     }
-    const t3_ui_cfg_t c = { rec[5], (uint8_t)((rec[6] >> 1) & 3U), (uint8_t)(rec[6] >> 3) };
-    if (c.theme >= T3_THEME_COUNT || c.home >= T3_HOME_COUNT) return -1;
+    const t3_ui_cfg_t c = { rec[5], (uint8_t)((rec[6] >> 1) & 3U), (uint8_t)((rec[6] >> 3) & 1U),
+                            (uint8_t)(rec[6] >> 4) };
+    if (c.theme >= T3_THEME_COUNT || c.home >= T3_HOME_COUNT || c.scr_off >= T3_SCR_OFF_COUNT) return -1;
     *cfg = c;
     return 0;
 }
