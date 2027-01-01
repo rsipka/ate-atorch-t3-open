@@ -584,6 +584,27 @@ def main() -> int:
     )
     write_lf(p, txt)
 
+    # 8b. Classic Bluetooth: never discoverable or connectable. It answered as headset "wallpaper_adv"
+    #     on the BLE address, and the pairing requirement covers BLE only.
+    p, txt = load_base("apps/watch/mode/bt/dual_conn.c")
+    txt = replace_once(
+        txt,
+        "    lmp_hci_write_scan_enable((conn_enable << 1) | scan_enable);\n",
+        "    lmp_hci_write_scan_enable(0); /* F1: BLE only */\n",
+        "dual_conn.c (classic scan off)",
+    )
+    write_lf(p, txt)
+    p, txt = load_base("apps/watch/mode/bt/bt_event_func.c")
+    txt = replace_once(
+        txt,
+        "    u8 local_addr[6];\n\n    bt_get_vm_mac_addr(local_addr);\n",
+        "    u8 local_addr[6];\n\n"
+        "    inquiry_scan_en = page_scan_en = 0; /* F1: BLE only */\n"
+        "    bt_get_vm_mac_addr(local_addr);\n",
+        "bt_event_func.c (classic scan off)",
+    )
+    write_lf(p, txt)
+
     # 9. sdk_used_list.c -> remove LVGL-only symbols so LTO links cleanly without LVGL
     p = SDK_ROOT / "apps/watch/sdk_used_list.c"
     txt = p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
