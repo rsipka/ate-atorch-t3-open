@@ -2457,9 +2457,40 @@ static void test_ble_pair(t3_fs_engine_t *fs)
         t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
         assert(t3_ble_pair_load(p) == -1 && p->require == 1U);
     }
-    assert(lfs_remove(&fs->lfs, T3_BLE_PAIR_CFG_PATH) == 0);
+
+    /* File system not mounted: on, paired devices still work, and the meter can switch it off */
+    fs->mounted = 0U;
     t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
-    assert(t3_ble_pair_load(p) == 0);
+    assert(t3_ble_pair_load(p) == -1 && p->require == 1U && p->result == T3_BLE_PAIR_RES_LOAD_FAIL);
+    t3_ble_pair_on_connect(p, 0U);
+    assert(t3_ble_pair_allowed(p) == 0U && t3_ble_pair_on_request(p, 0U) == 0);
+    t3_ble_pair_on_disconnect(p);
+    t3_ble_pair_on_connect(p, 0U);
+    t3_ble_pair_on_encrypt(p, 0U, 1U);
+    assert(t3_ble_pair_allowed(p) == 1U && t3_fs_format(fs) == -221);
+    t3_ble_pair_on_disconnect(p);
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_OFF);
+    (void)t3_ble_pair_poll(p, 5U);
+    assert(p->require == 0U && p->result == T3_BLE_PAIR_RES_SAVE_FAIL);
+
+    /* Formatting repairs it; a new file system starts with pairing off */
+    assert(t3_fs_format(fs) == 0 && fs->mounted);
+    t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+    assert(t3_ble_pair_load(p) == 0 && p->require == 0U && p->result == T3_BLE_PAIR_RES_OK);
+
+    /* A client can neither delete the setting nor format it away */
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_ON);
+    (void)t3_ble_pair_poll(p, 6U);
+    assert(t3_fs_delete(fs, T3_BLE_PAIR_CFG_PATH) == -221 && t3_fs_delete(fs, "cfg//ble_pair.bin") == -221);
+    assert(t3_fs_format(fs) == -221);
+    t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+    assert(t3_ble_pair_load(p) == 0 && p->require == 1U && t3_fs_format(fs) == -221);
+
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_OFF);
+    (void)t3_ble_pair_poll(p, 7U);
+    assert(t3_fs_format(fs) == 0);
+    t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+    assert(t3_ble_pair_load(p) == 0 && p->require == 0U);
 }
 
 static t3_ble_acl_t s_test_acl;

@@ -19,7 +19,7 @@ extern "C" {
 #endif
 
 #define T3_BLE_PAIR_CFG_DIR   "/cfg"
-#define T3_BLE_PAIR_CFG_PATH  "/cfg/ble_pair.bin"
+#define T3_BLE_PAIR_CFG_PATH  T3_FS_BLE_PAIR_PATH
 #define T3_BLE_PAIR_REC_BYTES 12U
 #define T3_BLE_PAIR_WINDOW_MS 60000U /* PAIR NEW DEVICE */
 #define T3_BLE_PAIR_PLAIN_MS  30000U /* longest connection without encryption while pairing is required */
@@ -38,7 +38,8 @@ enum {
     T3_BLE_PAIR_RES_OK = 0,
     T3_BLE_PAIR_RES_PAIRED,     /* a device paired in the last window */
     T3_BLE_PAIR_RES_CLEAR_FAIL, /* stored pairings could not be removed */
-    T3_BLE_PAIR_RES_SAVE_FAIL   /* works now, but is lost on power off */
+    T3_BLE_PAIR_RES_SAVE_FAIL,  /* works now, but is lost on power off */
+    T3_BLE_PAIR_RES_LOAD_FAIL   /* saved setting unreadable: on until changed on the meter */
 };
 
 typedef struct {
@@ -82,7 +83,8 @@ typedef struct {
 
 void t3_ble_pair_init(t3_ble_pair_t *p, t3_fs_engine_t *fs, const t3_ble_pair_ops_t *ops, void *ops_ctx);
 
-/* Reads the saved setting. No file = off; a damaged file = on (it can be switched off on the meter).
+/* Reads the saved setting. No file = off (new meter: a blank flash is formatted and mounted first).
+ * Damaged file or file system not mounted = on (it can be switched off on the meter).
  * Until this has run, no device can pair. */
 int  t3_ble_pair_load(t3_ble_pair_t *p);
 

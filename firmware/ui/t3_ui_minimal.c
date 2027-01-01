@@ -3278,7 +3278,7 @@ static __attribute__((noinline)) void render_cfg_ble(const t3_meas_snapshot_t *s
                     ((uint64_t)v.require << 9) |
                     ((uint64_t)v.connected << 10) |
                     ((uint64_t)v.encrypted << 11) |
-                    ((uint64_t)(v.result & 3U) << 12) |
+                    ((uint64_t)(v.result & 7U) << 32) |
                     ((uint64_t)ask << 14) |
                     ((uint64_t)(v.window_s & 0xFFU) << 16) |
                     ((uint64_t)(v.count & 0xFFU) << 24);
@@ -3297,8 +3297,10 @@ static __attribute__((noinline)) void render_cfg_ble(const t3_meas_snapshot_t *s
     draw_cfg_row(24, 46, "REQUIRE PAIRING (TAP)",
                  (ask == BLE_ASK_OFF) ? "TAP AGAIN: OFF" :
                  (v.result == T3_BLE_PAIR_RES_SAVE_FAIL) ? (v.require ? "ON, NOT SAVED" : "OFF, NOT SAVED") :
+                 (v.result == T3_BLE_PAIR_RES_LOAD_FAIL) ? "ON, READ ERROR" :
                  v.require ? "ON" : "OFF",
-                 (ask == BLE_ASK_OFF || v.result == T3_BLE_PAIR_RES_SAVE_FAIL) ? amber : v.require ? green : grey, 0);
+                 (ask == BLE_ASK_OFF || v.result == T3_BLE_PAIR_RES_SAVE_FAIL ||
+                  v.result == T3_BLE_PAIR_RES_LOAD_FAIL) ? amber : v.require ? green : grey, 0);
     strip_clear(bg_main, 1); flush_strip(70, 1);
 
     if (v.window_s) snprintf(val, sizeof(val), "OPEN %u S", (unsigned)v.window_s);

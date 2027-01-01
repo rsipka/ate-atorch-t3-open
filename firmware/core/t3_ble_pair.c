@@ -72,8 +72,8 @@ void t3_ble_pair_init(t3_ble_pair_t *p, t3_fs_engine_t *fs, const t3_ble_pair_op
 
 int t3_ble_pair_load(t3_ble_pair_t *p)
 {
-    uint8_t require = 0U;
-    int rc = 0;
+    uint8_t require = 1U;
+    int rc = -1;
     if (p->fs && p->fs->mounted) {
         uint8_t rec[T3_BLE_PAIR_REC_BYTES] = { 0 }, want[T3_BLE_PAIR_REC_BYTES];
         lfs_file_t f;
@@ -85,22 +85,20 @@ int t3_ble_pair_load(t3_ble_pair_t *p)
             pair_rec_make(want, rec[5]);
             if (rd == (lfs_ssize_t)sizeof(rec) && rec[5] <= 1U && memcmp(rec, want, sizeof(rec)) == 0) {
                 require = rec[5];
-            } else {
-                err = LFS_ERR_CORRUPT;
+                rc = 0;
             }
+        } else if (err == LFS_ERR_NOENT) {
+            require = 0U;
+            rc = 0;
         }
         pair_fs_unlock(p);
-        if (err != 0 && err != LFS_ERR_NOENT) {
-            require = 1U;
-            rc = -1;
-        }
-    } else {
-        rc = -1;
     }
+    if (p->fs) p->fs->pair_required = require;
     uint16_t count = (p->ops && p->ops->count) ? p->ops->count(p->ops_ctx) : 0U;
     pair_lock(p);
     p->require = require;
     p->count   = count;
+    if (rc != 0) p->result = T3_BLE_PAIR_RES_LOAD_FAIL;
     p->ready   = 1U;
     pair_unlock(p);
     return rc;
@@ -243,6 +241,7 @@ int t3_ble_pair_poll(t3_ble_pair_t *p, uint32_t now_ms)
     if (p->refused || (!allowed_locked(p) && (uint32_t)(now_ms - p->conn_ms) >= T3_BLE_PAIR_PLAIN_MS)) kick = 1;
     if (!p->connected || p->kicked) kick = 0;
     if (kick) p->kicked = 1U;
+    if (p->fs) p->fs->pair_required = p->require;
     pair_unlock(p);
     return kick;
 }

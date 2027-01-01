@@ -236,6 +236,7 @@ All changes write through the same validated path as SCPI and emit `CFG_*` audit
 - After the meter has forgotten a device, also remove the meter in the Bluetooth settings of that device before pairing again.
 - A client that doesn't encrypt the link within 30 seconds is disconnected while pairing is required.
 - The settings are saved in `/cfg/ble_pair.bin` and survive `*RST` and power cycles. They can be changed only on the meter; SCPI can read them with `SYSTem:COMMunicate:BLE:PAIR?`.
+- If the saved setting can't be read, or the internal storage can't be mounted, pairing is required (`ON, READ ERROR`): paired devices still work, and you can switch it off here. SCPI can't delete the file, and `MMEMory:FORMat` is refused (`-221`) while pairing is required. To format, switch `REQUIRE PAIRING` off first; switching it on again removes all pairings.
 - **Footer:** `SET` | `MENU` | `HOME`.
 
 ### `SETTINGS` & `ABOUT`

@@ -89,6 +89,7 @@ typedef struct {
 
 /* The staged update. The install reads its flash blocks directly, after the running firmware was erased. */
 #define T3_FS_OTA_STAGE_PATH "/ota/stage.bin"
+#define T3_FS_BLE_PAIR_PATH  "/cfg/ble_pair.bin" /* pairing requirement: t3_fs_delete() refuses it */
 
 typedef struct {
     const t3_fs_ops_t     *ops;
@@ -101,6 +102,7 @@ typedef struct {
     uint8_t                file_buf[T3_FS_CACHE_SIZE];
     uint8_t                lookahead_buf[T3_FS_LOOKAHEAD_SIZE];
     uint8_t                mounted;
+    uint8_t                pair_required;  /* Bluetooth pairing required: no format, a missing file means off */
     uint8_t                ota_staged;     /* OTA in progress: keep T3_FS_OTA_STAGE_PATH, no format */
 
     /* Standalone logger configuration & status */

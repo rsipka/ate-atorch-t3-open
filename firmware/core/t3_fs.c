@@ -376,7 +376,7 @@ int t3_fs_unmount(t3_fs_engine_t *fs)
 int t3_fs_format(t3_fs_engine_t *fs)
 {
     if (!fs || !fs->ops) return -200;
-    if (fs->log_active || fs->ota_staged) {
+    if (fs->log_active || fs->ota_staged || fs->pair_required) {
         return -221;
     }
     fs_lock(fs);
@@ -591,7 +591,7 @@ int t3_fs_delete(t3_fs_engine_t *fs, const char *path)
         return -224;
     }
     if (!fs->mounted) return -200;
-    if (is_protected_active_log_path(fs, norm) ||
+    if (is_protected_active_log_path(fs, norm) || strcmp(norm, T3_FS_BLE_PAIR_PATH) == 0 ||
         (fs->ota_staged && strcmp(norm, T3_FS_OTA_STAGE_PATH) == 0)) {
         return -221;
     }
