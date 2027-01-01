@@ -719,6 +719,24 @@ static int fn_disp_units_q(scpi_t *x, const scpi_val_t *v, int n)
     return 0;
 }
 
+static int fn_disp_bright(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)x; (void)n;
+    const uint8_t pct = (uint8_t)((v[0].i + 5) / 10 * 10); /* nearest step; the range is already checked */
+    return (SCPI_OP(set_bright) && s_ops->set_bright(s_ops_ctx, pct) == 0) ? 0 : -200;
+}
+
+static int fn_disp_bright_q(scpi_t *x, const scpi_val_t *v, int n)
+{
+    (void)v; (void)n;
+    uint8_t pct = 0U;
+    if (!SCPI_OP(get_bright) || s_ops->get_bright(s_ops_ctx, &pct) != 0) {
+        return -200;
+    }
+    vScpiReply(x, "%u", (unsigned)pct);
+    return 0;
+}
+
 static int fn_disp_text(scpi_t *x, const scpi_val_t *v, int n)
 {
     (void)n;
@@ -2348,6 +2366,10 @@ static int fn_fetch_q(scpi_t *x, const scpi_val_t *v, int n)
     return 0;
 }
 
+static const scpi_par_t pBright[] = {
+    { "percent", scpiT_INT, scpiPF_MMD, NULL, 10, 100, 50, NULL }
+};
+
 static const scpi_par_t pAvgCount[] = {
     { "count", scpiT_INT, scpiPF_MMD, NULL, 1, 128, 4, NULL }
 };
@@ -2649,6 +2671,7 @@ static const scpi_cmd_t s_t3_cmds[] = {
     { "DISPlay:THEMe",                 0, pRotMode,  1, fn_disp_theme,    NULL, 0, fn_disp_theme_q,      "colour theme by name or number (saved to flash); ? -> name" },
     { "DISPlay:THEMe:CATalog",         0, NULL,      0, NULL,             NULL, 0, fn_disp_theme_cat_q,  "list of colour themes" },
     { "DISPlay:UNITs",                 0, pOnOff,    1, fn_disp_units,    NULL, 0, fn_disp_units_q,      "V / A / W letters on HOME ON|OFF|1|0 (saved to flash)" },
+    { "DISPlay:BRIGhtness",            0, pBright,   1, fn_disp_bright,   NULL, 0, fn_disp_bright_q,     "screen brightness in percent 10..100, steps of 10, DEF 50 (saved to flash)" },
     { "DISPlay:TEXT[:DATA]",           0, pDispText, 3, fn_disp_text,     NULL, 0, fn_disp_text_q,       "operator popup: text[,sec[,vib_ms]]; ? -> ACTIVE,REM_S,ACK" },
     { "DISPlay:TEXT:CLEar",            0, NULL,      0, fn_disp_text_clr, NULL, 0, NULL,                 "close active operator popup without setting ACK" },
     { "SENSe:CHARge",                  0, NULL, 0, NULL,            NULL, 0, fn_sens_charge_q,     "active bank charge in Ah" },

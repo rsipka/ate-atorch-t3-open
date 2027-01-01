@@ -221,7 +221,7 @@ static volatile uint8_t s_spec_mode       = 0U; /* 0 = Split+Waterfall, 1 = Full
 static volatile uint8_t s_home_layout     = T3_HOME_DEFAULT; /* t3_home_layout_t */
 static volatile uint8_t s_units           = T3_UNITS_DEFAULT; /* V / A / W letters on HOME */
 static volatile uint8_t s_scr_off         = 0U; /* see t3_scr_off_min() */
-static volatile uint8_t s_bright          = 0U; /* see t3_bright_pct() */
+static volatile uint8_t s_bright          = T3_BRIGHT_DEFAULT; /* percent */
 static volatile uint8_t s_bl_restore      = 0U; /* set the backlight again although it has not changed */
 static uint8_t          s_scr_dark        = 0U; /* turned off by the display off time */
 static uint32_t         s_scr_active_ms   = 0U; /* last touch, key or message */
@@ -3170,7 +3170,7 @@ static __attribute__((noinline)) void render_cfg_disp(const t3_meas_snapshot_t *
 
     u16 bg_main = rgb565(0, 0, 0);
     char pct[8], off[16] = "NEVER";
-    snprintf(pct, sizeof(pct), "%u %%", (unsigned)t3_bright_pct(s_bright));
+    snprintf(pct, sizeof(pct), "%u %%", (unsigned)s_bright);
     if (t3_scr_off_min(s_scr_off)) snprintf(off, sizeof(off), "%u MIN", (unsigned)t3_scr_off_min(s_scr_off));
     /* The accents of the lower rows also show the W, A and V colours of the theme */
     draw_cfg_row(24, 36, "COLOR THEME", t3_theme_name(s_theme), rgb565(255, 96, 230), 1);
@@ -4607,11 +4607,8 @@ static void handle_tap(int16_t x, int16_t y)
         } else if (y >= 98 && y < 134) {
             (void)t3_ui_set_units(s_units ? 0U : 1U, 1U);
         } else if (y >= 135 && y < 171) {
-            /* [+] = brighter = lower index; stops at both ends */
-            uint8_t b = s_bright;
-            if (x < 54) b = (uint8_t)((b + 1U < T3_BRIGHT_COUNT) ? b + 1U : b);
-            else        b = (uint8_t)(b ? b - 1U : 0U);
-            (void)t3_ui_set_bright(b, 1U);
+            /* Out of range at both ends: rejected, no change */
+            (void)t3_ui_set_bright((uint8_t)((x < 54) ? s_bright - T3_BRIGHT_STEP : s_bright + T3_BRIGHT_STEP), 1U);
         } else if (y >= 172 && y < 210) {
             (void)t3_ui_set_scr_off((uint8_t)((s_scr_off + ((x < 54) ? T3_SCR_OFF_COUNT - 1U : 1U)) % T3_SCR_OFF_COUNT), 1U);
         }
@@ -4852,7 +4849,7 @@ static uint8_t scr_step(uint8_t input, uint8_t keep_on)
     }
     if (s_waking && (uint32_t)(now - s_input_ms) >= SCR_WAKE_RELEASE_MS) s_waking = 0U;
 
-    const uint8_t pct = s_scr_dark ? 0U : t3_bright_pct(s_bright);
+    const uint8_t pct = s_scr_dark ? 0U : s_bright;
     if (s_bl_restore || pct != s_applied) {
         s_bl_restore = 0U;
         s_applied    = pct;
@@ -5170,7 +5167,7 @@ static __attribute__((noinline)) void ui_task(void *priv)
     os_sem_create(&s_lcd_done_sem, 0);
     dbi_var.dbi_callback = lcd_dma_done_cb;
     s_lcd_sem_ready = 1U;
-    s_bl_restore = 1U; /* P2-02: the default of 100% is DC; less is PWM, which couples 10/20 kHz into the mic ADC */
+    s_bl_restore = 1U; /* P2-02: 100% is DC; less is PWM, which couples 10/20 kHz into the mic ADC */
     apply_lcd_rotation(0);
 
     uint32_t tick = 0;
@@ -5471,6 +5468,13 @@ int t3_ui_get_rotation(int16_t *cfg_deg, uint16_t *active_deg)
     return 0;
 }
 
+static void style_changed(uint8_t want, const char *tag, uint8_t src)
+{
+    if (src == T3_UI_SRC_BOOT) return;
+    t3_sampler_log_event(T3_EVSEV_INFO, T3_EVSRC_SYS, tag, (int32_t)want, (int32_t)src);
+    t3_sampler_ui_cfg_changed();
+}
+
 /* Shared by theme, font, HOME layout and units: repaint everything, log, and save unless it came from the saved file. */
 static int style_apply(volatile uint8_t *cur, uint8_t want, const char *tag, uint8_t src)
 {
@@ -5479,10 +5483,7 @@ static int style_apply(volatile uint8_t *cur, uint8_t want, const char *tag, uin
     s_att_ui.reticle_drawn = 0U;
     s_need_full_clear = 1;
     t3_ui_cache_invalidate(&s_ui_cache);
-    if (src != T3_UI_SRC_BOOT) {
-        t3_sampler_log_event(T3_EVSEV_INFO, T3_EVSRC_SYS, tag, (int32_t)want, (int32_t)src);
-        t3_sampler_ui_cfg_changed();
-    }
+    style_changed(want, tag, src);
     return 0;
 }
 
@@ -5531,10 +5532,14 @@ uint8_t t3_ui_get_scr_off(void)
     return s_scr_off;
 }
 
-int t3_ui_set_bright(uint8_t idx, uint8_t src)
+int t3_ui_set_bright(uint8_t pct, uint8_t src)
 {
-    if (idx >= T3_BRIGHT_COUNT) return -1;
-    return style_apply(&s_bright, idx, "CFG_BRIGHT", src);
+    if (!t3_bright_ok(pct)) return -1;
+    if (pct == s_bright) return 0;
+    s_bright      = pct;
+    s_need_redraw = 1; /* no blanking: the page looks the same */
+    style_changed(pct, "CFG_BRIGHT", src);
+    return 0;
 }
 
 uint8_t t3_ui_get_bright(void)

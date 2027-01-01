@@ -401,15 +401,16 @@ static void check_home(const char *dir, uint8_t theme)
     CHECK(s_units == 0U);
     handle_tap(120, 116);
     CHECK(s_units == 1U && s_home_layout == T3_HOME_HERO);
-    for (uint8_t i = 1U; i <= T3_BRIGHT_COUNT; i++) { /* [-] stops at the darkest level */
+    CHECK(s_bright == 50U);
+    for (int want = 40, i = 0; i < 6; i++, want -= (want > 10) ? 10 : 0) { /* [-] stops at 10 % */
         handle_tap(20, 152);
         run_ui(2);
-        CHECK(s_bright == ((i < T3_BRIGHT_COUNT) ? i : T3_BRIGHT_COUNT - 1U));
-        CHECK(s_backlight == t3_bright_pct(s_bright) && s_backlight > 0U);
+        CHECK(s_bright == want && s_backlight == want);
     }
-    for (uint8_t i = 0U; i < T3_BRIGHT_COUNT; i++) handle_tap(215, 152);
+    for (int i = 0; i < 12; i++) handle_tap(215, 152);
     run_ui(2);
-    CHECK(s_bright == 0U && s_backlight == 100U);
+    CHECK(s_bright == 100U && s_backlight == 100U);
+    (void)t3_ui_set_bright(T3_BRIGHT_DEFAULT, 1U);
     for (uint8_t i = 1U; i <= T3_SCR_OFF_COUNT; i++) {
         handle_tap(215, 190);
         CHECK(s_scr_off == i % T3_SCR_OFF_COUNT);
@@ -642,8 +643,8 @@ static void check_input(void)
 
         /* Display off after 1 minute, at 30 % brightness */
         PLAY("never", PAGE_HOME, 0U, NULL, { 2000000U, UP, 0, 0U });
-        CHECK(s_backlight == 100U);
-        (void)t3_ui_set_bright(2U, 1U);
+        CHECK(s_backlight == 50U);
+        (void)t3_ui_set_bright(30U, 1U);
         (void)t3_ui_set_scr_off(1U, 1U);
         PLAY("input keeps it on", PAGE_HOME, 0U, NULL, { 50000U, UP, 0, 0U }, { 80U, 120, 5, 0U }, { 50000U, UP, 0, 0U });
         CHECK(s_backlight == 30U);
@@ -676,7 +677,7 @@ static void check_input(void)
         PLAY("the install screen wakes it", PAGE_HOME, 62000U, ev_install, DARK, { 2000U, UP, 0, 0U });
         CHECK(s_ota_committing_ui && s_backlight == 30U && s_install_lit);
         s_ota_committing_ui = 0U;
-        (void)t3_ui_set_bright(0U, 1U);
+        (void)t3_ui_set_bright(T3_BRIGHT_DEFAULT, 1U);
         (void)t3_ui_set_scr_off(0U, 1U);
     }
     play_end();

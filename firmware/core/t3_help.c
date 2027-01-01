@@ -50,6 +50,7 @@ static const char s_t3_help_html[] =
       "<p>Tap HOME body for next layout</p>"
       "<p><code>DISP:THEM &lt;name&gt;|0..6</code> <code>THEM:CAT?</code></p>"
       "<p><code>DISP:UNIT ON|OFF</code> V/A/W on HOME</p>"
+      "<p><code>DISP:BRIG 10..100</code> Brightness %</p>"
       "<p><code>DISP:ROT AUTO|0|90|180|270</code></p>"
       "<p><code>DISP:TEXT \"&lt;msg&gt;\"[,s[,vib]]</code></p>"
       "<p>4x24 lines sep by |, 0..600s, 0..500ms</p>"
