@@ -1588,6 +1588,13 @@ int t3_ota_status(const t3_ota_t *ota, uint8_t armed, char *buf, size_t cap)
 
 void t3_ota_grant_disconnect(t3_ota_grant_t *g) { g->conn++; }
 
+void t3_ota_grant_diag(t3_ota_grant_t *g, uint8_t on) { g->diag = on ? g->conn + 1U : 0U; }
+
+uint8_t t3_ota_grant_now(const t3_ota_grant_t *g, uint32_t conn, uint8_t armed, uint8_t diag_on)
+{
+    return (armed || (diag_on && g->diag == conn + 1U)) ? 1U : 0U;
+}
+
 uint8_t t3_ota_grant_check(t3_ota_grant_t *g, uint32_t conn, uint8_t now, uint8_t begin)
 {
     if (now) g->granted = conn + 1U;

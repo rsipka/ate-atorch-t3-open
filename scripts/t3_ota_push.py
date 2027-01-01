@@ -199,6 +199,7 @@ def push_ota(
                         f"Exceeded {max_retries} window retries (written={written}, expected={offset})"
                     )
                 offset = written
+                cli.send_line("SYST:DIAG ON")  # Bluetooth may have reconnected: allow the update again
 
         cli.sock.settimeout(95.0)
         try:
@@ -239,6 +240,7 @@ def push_ota(
             wait_s = commit_wait_s
             if idn.rstrip().endswith("0.6.0-scpi") and wait_s >= 5.0 and wait_s < 115.0:
                 wait_s = 115.0
+            cli.send_line("SYST:DIAG ON")  # again, in case Bluetooth has reconnected
             cli.send_line("SYST:OTA:COMMit")
             cli.close()
             time.sleep(wait_s)

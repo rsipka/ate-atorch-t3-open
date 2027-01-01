@@ -2151,7 +2151,8 @@ static void ota_sim_delay_ms(void *ctx, uint32_t ms)
 }
 /* As in t3_sampler.c */
 static uint8_t ota_scpi_ok(ota_sim_t *s, uint8_t begin) {
-    return t3_ota_grant_check(&s->grant, s->grant.conn, (s->diag_unlocked || s->ota_armed) ? 1U : 0U, begin);
+    uint32_t conn = s->grant.conn;
+    return t3_ota_grant_check(&s->grant, conn, t3_ota_grant_now(&s->grant, conn, s->ota_armed, s->diag_unlocked), begin);
 }
 static int ota_scpi_begin(void *ctx, uint32_t tl, uint32_t crc, uint8_t cl) {
     ota_sim_t *s = (ota_sim_t *)ctx;
@@ -2188,10 +2189,14 @@ static int ota_scpi_abort(void *ctx) {
 }
 static int ota_scpi_status(void *ctx, char *buf, size_t cap) {
     ota_sim_t *s = (ota_sim_t *)ctx;
-    return t3_ota_status(&s->ota, (s->diag_unlocked || s->ota_armed) ? 1U : 0U, buf, cap);
+    return t3_ota_status(&s->ota, t3_ota_grant_now(&s->grant, s->grant.conn, s->ota_armed, s->diag_unlocked), buf, cap);
 }
 static int ota_scpi_diag_set(void *ctx, uint8_t u, uint8_t src) {
-    (void)src; ((ota_sim_t *)ctx)->diag_unlocked = u ? 1U : 0U; return 0;
+    ota_sim_t *s = (ota_sim_t *)ctx;
+    (void)src;
+    s->diag_unlocked = u ? 1U : 0U;
+    t3_ota_grant_diag(&s->grant, u);
+    return 0;
 }
 static int ota_scpi_diag_get(void *ctx, uint8_t *u) {
     *u = ((ota_sim_t *)ctx)->diag_unlocked; return 0;
@@ -8476,11 +8481,26 @@ int main(int argc, char **argv)
                 assert(wr == off && mm == 1UL);
                 injected_drop = 1;
 
-                /* The permission lasts for the connection, and after a disconnect with SYST:DIAG ON */
+                /* Diagnostics stay on after a disconnect, but the next connection has to send SYST:DIAG ON itself:
+                 * neither going on, nor installing, nor a new update */
                 snprintf(cmd, sizeof(cmd), "SYST:OTA:DATA %lu,\"%s\"\n", (unsigned long)off, b64);
                 t3_ota_grant_disconnect(&s_osim.grant);
+                send_and_expect(&och, &ocap, "*CLS\n", "");
+                send_and_expect(&och, &ocap, "SYST:DIAG?\n", "1\n");
+                send_and_expect(&och, &ocap, cmd, "");
+                send_and_expect(&och, &ocap, "SYST:ERR?\n", "-221,\"Settings conflict\"\n");
+                send_and_expect(&och, &ocap, "SYST:OTA:COMM\n", "");
+                send_and_expect(&och, &ocap, "SYST:ERR?\n", "-221,\"Settings conflict\"\n");
+                send_and_expect(&och, &ocap, "SYST:OTA:BEG 1024,0x12345678\n", "");
+                send_and_expect(&och, &ocap, "SYST:ERR?\n", "-200,\"Execution error\"\n");
+                cap_clear(&ocap);
+                t3_scpi_chan_feed(&och, (const uint8_t *)"SYST:OTA:STAT?\n", 15);
+                assert(strncmp(ocap.buf, "1,0,", 4) == 0); /* still staging, not allowed */
+                assert(s_osim.ota.written_bytes == off && s_osim.ota.total_len == total_len);
+                send_and_expect(&och, &ocap, "SYST:DIAG ON\n", "");
                 send_and_expect(&och, &ocap, cmd, "");
                 assert(s_osim.ota.written_bytes == off + ch_sz);
+                /* Goes on after SYST:DIAG OFF on the same connection */
                 send_and_expect(&och, &ocap, "SYST:DIAG OFF\n", "");
                 off += ch_sz;
                 ch_sz = (total_len - off > T3_OTA_MAX_CHUNK_B) ? T3_OTA_MAX_CHUNK_B : (total_len - off);

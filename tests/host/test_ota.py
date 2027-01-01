@@ -197,7 +197,7 @@ class TestOtaPush(unittest.TestCase):
         srv.listen(4)
         port = srv.getsockname()[1]
 
-        state = {"buf": bytearray(), "total": 0, "stat_calls": 0, "committed": False, "post_idn_done": False}
+        state = {"buf": bytearray(), "total": 0, "diag_conn": 0, "stat_calls": 0, "committed": False, "post_idn_done": False}
 
         def server_loop() -> None:
             for _ in range(8):
@@ -241,8 +241,10 @@ class TestOtaPush(unittest.TestCase):
                                     conn.sendall(f"1,1,{len(state['buf'])},{state['total']},0x{crc:08X},0\n".encode("ascii"))
                                 else:
                                     conn.sendall(f"2,1,{len(state['buf'])},{state['total']},0x{crc:08X},1\n".encode("ascii"))
+                            elif line == "SYST:DIAG ON":
+                                state["diag_conn"] = state["stat_calls"]
                             elif line == "SYST:OTA:COMMit":
-                                state["committed"] = True
+                                state["committed"] = state["diag_conn"] >= 2  # sent after the reconnect
                                 break
                         else:
                             continue

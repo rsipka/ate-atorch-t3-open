@@ -4076,6 +4076,7 @@ static int ops_diag_set_unlocked(void *ctx, uint8_t unlock, uint8_t src)
         sampler_diag_restore_side_effects();
     }
     s_diag_unlocked = want;
+    t3_ota_grant_diag(&s_ota_grant, want);
     t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "DIAG_MODE", (int32_t)want, (int32_t)src);
     /* Show C2-safe 3 s advisory popup on explicit unlock/lock state change */
     if (want != prev) {
@@ -4472,15 +4473,20 @@ static void ota_verify_start(void)
     }
 }
 
-static uint8_t ota_allowed_now(void)
+static uint8_t ota_allowed_now(uint32_t conn)
 {
-    return (t3_sampler_diag_is_unlocked() || t3_ui_is_ota_armed(NULL)) ? 1U : 0U;
+    return t3_ota_grant_now(&s_ota_grant, conn, t3_ui_is_ota_armed(NULL), t3_sampler_diag_is_unlocked());
+}
+
+uint8_t t3_sampler_ota_diag_ok(void)
+{
+    return t3_ota_grant_now(&s_ota_grant, s_ota_grant.conn, 0U, t3_sampler_diag_is_unlocked());
 }
 
 static uint8_t ota_remote_ok(uint8_t begin)
 {
     uint32_t conn = s_ota_grant.conn;
-    uint8_t  now  = ota_allowed_now();
+    uint8_t  now  = ota_allowed_now(conn);
     return t3_ota_grant_check(&s_ota_grant, conn, now, begin);
 }
 
@@ -4581,7 +4587,7 @@ static int ops_ota_abort(void *ctx)
 static int ops_ota_status(void *ctx, char *buf, size_t cap)
 {
     (void)ctx;
-    uint8_t armed = ota_allowed_now();
+    uint8_t armed = ota_allowed_now(s_ota_grant.conn);
     if (s_ota_vfy_run) return t3_ota_status(&s_ota, armed, buf, cap);
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();

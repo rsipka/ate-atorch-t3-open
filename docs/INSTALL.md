@@ -495,7 +495,7 @@ python3 scripts/t3_ota_push.py --host <pi-host> --port 5027 --app build/app.bin 
 ```
 
 - Requires either `SYSTem:DIAGnostic ON` (used automatically by `t3_ota_push.py`) or local **`OTA ARM`** tapped on `PAGE_SETTINGS` (`5 min` timeout, cleared on BLE disconnect / `*RST` / `SYST:OTA:ABORt`).
-- The permission lasts for the connection that started the update. After a BLE disconnect, `DATA` and `COMMit` need `SYSTem:DIAGnostic ON` or `OTA ARM` again. `SYSTem:DIAGnostic ON` stays on after a disconnect, until `OFF`, `*RST` or a restart. `INSTALL` on the meter needs neither.
+- The permission lasts for the connection that started the update. After a BLE disconnect, `DATA` and `COMMit` need `OTA ARM` or a new `SYSTem:DIAGnostic ON` from the new connection. Diagnostics stay on after a disconnect, but that no longer allows an update. `t3_ota_push.py` sends it again itself. `INSTALL` on the meter needs neither.
 - Staging writes `/ota/stage.bin` inside `0x140000..0x1EFFFF`, verifies `comp_crc32` directly from raw NOR extents, dry-runs the `LZMA1` decompressor, preserves the running unit's `54,048 B` OEM `res` blob into `0x12A000..0x137FFF`, and enters an `AT(.data_code)` SPI0 RAM commit routine (`0` XIP calls) that erases/writes `0x005000..`, programs `app_area_head` (`VM = 0x8000`) last, clears `0x12A000..0x137FFF`, and reboots.
 
 ---

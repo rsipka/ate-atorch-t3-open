@@ -178,6 +178,7 @@ void t3_sampler_fs_flush_tick(uint32_t now_ms);
 void t3_sampler_ota_get_view(t3_ota_view_t *out);
 void t3_sampler_ota_request(uint8_t req);
 void t3_sampler_ota_poll(void);
+uint8_t t3_sampler_ota_diag_ok(void); /* this connection sent SYST:DIAG ON */
 
 /* v0.6.0 Phase 6: BLE central peer-MAC allowlist hooks */
 int     t3_sampler_ble_acl_on_connect(uint8_t addr_type, const uint8_t peer_le6[6]);

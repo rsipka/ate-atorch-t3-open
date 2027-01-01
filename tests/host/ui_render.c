@@ -306,6 +306,8 @@ void t3_sampler_trigger_ripple(void) {}
 static t3_ota_view_t s_ota_sim;
 static int s_ota_reqs, s_ota_last_req;
 void t3_sampler_ota_get_view(t3_ota_view_t *o) { *o = s_ota_sim; }
+static uint8_t s_ota_diag_ok;
+uint8_t t3_sampler_ota_diag_ok(void) { return s_ota_diag_ok; }
 void t3_sampler_ota_request(uint8_t req) { s_ota_reqs++; s_ota_last_req = req; }
 int  t3_sampler_lock_on_hold_3s(void) { s_unlocks++; s_locked = 0; return 2; }
 void t3_sampler_lock_on_blocked_input(void) { s_blocked++; }
@@ -459,11 +461,16 @@ static void check_cfg_ble(const char *dir, uint8_t theme)
     handle_tap(180, 195);
     CHECK(s_page == PAGE_CFG_BLE);
 
-    /* OTA ARM: on and off with a tap, also with DIAG:TOUCh:TAP (needs SYST:DIAG ON, which allows updates anyway) */
+    /* OTA ARM: on and off with a tap, with DIAG:TOUCh:TAP only if that connection sent SYST:DIAG ON */
     set_page(PAGE_SETTINGS);
     CHECK(t3_ui_diag_tap(120, 165) == 0);
     run_ui(5);
+    CHECK(!t3_ui_is_ota_armed(NULL));
+    s_ota_diag_ok = 1U;
+    CHECK(t3_ui_diag_tap(120, 165) == 0);
+    run_ui(5);
     CHECK(t3_ui_is_ota_armed(NULL));
+    s_ota_diag_ok = 0U;
     handle_tap(120, 165);
     CHECK(!t3_ui_is_ota_armed(NULL));
     handle_tap(120, 165);

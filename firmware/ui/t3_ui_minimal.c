@@ -4985,7 +4985,7 @@ static void handle_tap(int16_t x, int16_t y)
                 spin_lock(&s_arm_lock);
                 if (s_ota_armed && (uint32_t)(now - s_ota_arm_ms) < T3_OTA_ARM_MS) {
                     s_ota_armed = 0U;
-                } else {
+                } else if (!s_tap_remote || t3_sampler_ota_diag_ok()) {
                     s_ota_armed = 1U;
                     s_ota_arm_ms = now;
                 }
