@@ -101,7 +101,9 @@ int t3_ble_pair_load(t3_ble_pair_t *p)
     p->require = require;
     p->radio_off = radio_off;
     p->count   = count;
-    if (rc != 0) p->result = T3_BLE_PAIR_RES_LOAD_FAIL;
+    p->disk_require   = require;
+    p->disk_radio_off = radio_off;
+    p->unsaved = (rc != 0) ? T3_BLE_PAIR_UNREADABLE : 0U;
     p->ready   = 1U;
     pair_unlock(p);
     return rc;
@@ -222,6 +224,7 @@ int t3_ble_pair_poll(t3_ble_pair_t *p, uint32_t now_ms)
     pair_unlock(p);
 
     uint8_t res = T3_BLE_PAIR_RES_OK;
+    uint8_t changed = 0U;
     if (req == T3_BLE_PAIR_REQ_ON) {
         if (pair_forget_all(p) != 0) {
             /* Unknown devices would stay trusted: leave it off rather than promise too much */
@@ -230,19 +233,34 @@ int t3_ble_pair_poll(t3_ble_pair_t *p, uint32_t now_ms)
             p->require = 0U;
             pair_unlock(p);
         } else {
-            if (pair_save(p) != 0) res = T3_BLE_PAIR_RES_SAVE_FAIL;
+            changed = T3_BLE_PAIR_UNSAVED_REQUIRE;
             pair_lock(p);
             if (!p->radio_off) window_start(p, now_ms);
             pair_unlock(p);
         }
         kick = 1;
     } else if (req == T3_BLE_PAIR_REQ_OFF) {
-        if (pair_save(p) != 0) res = T3_BLE_PAIR_RES_SAVE_FAIL;
+        changed = T3_BLE_PAIR_UNSAVED_REQUIRE;
     } else if (req == T3_BLE_PAIR_REQ_RADIO_OFF || req == T3_BLE_PAIR_REQ_RADIO_ON) {
-        if (pair_save(p) != 0) res = T3_BLE_PAIR_RES_RADIO_SAVE_FAIL;
+        changed = T3_BLE_PAIR_UNSAVED_RADIO;
     } else if (req == T3_BLE_PAIR_REQ_FORGET) {
         if (pair_forget_all(p) != 0) res = T3_BLE_PAIR_RES_CLEAR_FAIL;
         kick = 1;
+    }
+    if (p->require != p->disk_require) changed |= T3_BLE_PAIR_UNSAVED_REQUIRE;
+    if (p->radio_off != p->disk_radio_off) changed |= T3_BLE_PAIR_UNSAVED_RADIO;
+    /* Any request tries again what could not be saved before */
+    if (req != T3_BLE_PAIR_REQ_NONE && (changed || (p->unsaved & (uint8_t)~T3_BLE_PAIR_UNREADABLE))) {
+        int rc = pair_save(p);
+        pair_lock(p);
+        if (rc == 0) {
+            p->unsaved        = 0U;
+            p->disk_require   = p->require;
+            p->disk_radio_off = p->radio_off;
+        } else {
+            p->unsaved |= changed;
+        }
+        pair_unlock(p);
     }
 
     uint16_t count = (p->ops && p->ops->count) ? p->ops->count(p->ops_ctx) : 0U;
@@ -266,6 +284,7 @@ void t3_ble_pair_get_view(t3_ble_pair_t *p, uint32_t now_ms, t3_ble_pair_view_t 
     out->connected = p->connected;
     out->encrypted = p->encrypted;
     out->result    = p->result;
+    out->unsaved   = p->unsaved;
     out->count     = p->count;
     out->refused   = p->refused_cnt;
     if (window_open(p, now_ms)) {
@@ -281,4 +300,34 @@ int t3_ble_pair_get_status(t3_ble_pair_t *p, uint32_t now_ms, char *buf, size_t 
     int n = snprintf(buf, cap, "STATE=%u,OPEN=%u,COUNT=%u,ENC=%u,REFUSED=%lu", (unsigned)v.require,
                      (unsigned)v.window_s, (unsigned)v.count, (unsigned)v.encrypted, (unsigned long)v.refused);
     return (n > 0 && (size_t)n < cap) ? 0 : -200;
+}
+
+/* --- The library's list of stored pairings --- */
+
+#define BOND_PEER  0x20U
+#define BOND_LOCAL 0x26U /* the meter's own address, all 0xFF = missing */
+#define BOND_FLAGS 0x2CU /* low four bits 0xA: in use */
+
+static uint8_t bond_addr_blank(const uint8_t *a)
+{
+    for (unsigned i = 1U; i < 6U; i++) if (a[i] != a[0]) return 0U;
+    return (a[0] == 0x00U || a[0] == 0xFFU) ? 1U : 0U;
+}
+
+int t3_ble_bond_repair(const t3_ble_bond_ops_t *ops, void *ctx, const uint8_t peer[6],
+                       const uint8_t local[6])
+{
+    static const uint8_t none[6] = { 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU };
+    uint8_t rec[T3_BLE_BOND_BYTES], back[T3_BLE_BOND_BYTES];
+    int done = 0, failed = 0;
+    if (bond_addr_blank(peer) || bond_addr_blank(local)) return -1;
+    for (unsigned idx = 0U; idx < T3_BLE_BOND_MAX; idx++) {
+        if (ops->read(ctx, idx, rec) != (int)sizeof(rec) || (rec[BOND_FLAGS] & 0x0FU) != 0x0AU) continue;
+        if (memcmp(&rec[BOND_PEER], peer, 6U) != 0 || memcmp(&rec[BOND_LOCAL], none, 6U) != 0) continue;
+        memcpy(&rec[BOND_LOCAL], local, 6U);
+        if (ops->write(ctx, idx, rec) == (int)sizeof(rec) && ops->read(ctx, idx, back) == (int)sizeof(back) &&
+            memcmp(rec, back, sizeof(rec)) == 0) done++;
+        else failed = 1;
+    }
+    return failed ? -1 : done;
 }

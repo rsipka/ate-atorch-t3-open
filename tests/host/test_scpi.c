@@ -2330,6 +2330,71 @@ static uint16_t pair_test_count(void *c)  { (void)c; return s_pair_stored; }
 static const t3_ble_pair_ops_t s_test_pair_ops = { .forget_all = pair_test_forget, .count = pair_test_count };
 static int test_pair_q(void *c, char *b, size_t n) { (void)c; return t3_ble_pair_get_status(&s_test_pair, 5000U, b, n); }
 
+/* --- Repair of stored pairings --- */
+static uint8_t s_bonds[T3_BLE_BOND_MAX][T3_BLE_BOND_BYTES];
+static int s_bond_writes, s_bond_fail; /* fail: 1 = no writes, 2 = writes claim success but are lost */
+static int bond_t_read(void *c, unsigned i, uint8_t *r)
+{
+    (void)c;
+    if ((s_bonds[i][0x2C] & 0x0FU) != 0x0AU) return -1;
+    memcpy(r, s_bonds[i], T3_BLE_BOND_BYTES);
+    return (int)T3_BLE_BOND_BYTES;
+}
+static int bond_t_write(void *c, unsigned i, const uint8_t *r)
+{
+    (void)c;
+    s_bond_writes++;
+    if (s_bond_fail == 1) return -1;
+    if (s_bond_fail == 0) memcpy(s_bonds[i], r, T3_BLE_BOND_BYTES);
+    return (int)T3_BLE_BOND_BYTES;
+}
+static void bond_t_set(unsigned i, const uint8_t *peer, uint8_t random, const uint8_t *local)
+{
+    memset(s_bonds[i], (int)(0x30U + i), T3_BLE_BOND_BYTES);
+    memcpy(&s_bonds[i][0x20], peer, 6U);
+    if (local) memcpy(&s_bonds[i][0x26], local, 6U);
+    else       memset(&s_bonds[i][0x26], 0xFF, 6U);
+    s_bonds[i][0x2C] = random ? 0x3AU : 0x1AU;
+}
+static void test_ble_bond_repair(void)
+{
+    static const t3_ble_bond_ops_t ops = { .read = bond_t_read, .write = bond_t_write };
+    static const uint8_t pc[6] = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 }, other[6] = { 0xC1, 2, 3, 4, 5, 6 };
+    static const uint8_t me[6] = { 0x00, 0x00, 0x00, 0x02, 0xD0, 0x91 }, old_me[6] = { 9, 8, 7, 6, 5, 4 };
+    static const uint8_t zero[6] = { 0 }, ff[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    uint8_t want[T3_BLE_BOND_MAX][T3_BLE_BOND_BYTES];
+
+    memset(s_bonds, 0, sizeof(s_bonds));
+    bond_t_set(0U, other, 1U, NULL);   /* another device, address missing */
+    bond_t_set(1U, pc, 0U, old_me);    /* this one, paired with another address of the meter */
+    bond_t_set(3U, pc, 0U, NULL);      /* to repair */
+    bond_t_set(5U, pc, 0U, NULL);      /* an older one of it, too */
+    bond_t_set(7U, other, 1U, me);
+    bond_t_set(8U, pc, 0U, NULL);
+    s_bonds[8][0x2C] = 0x15U;          /* deleted */
+    memcpy(want, s_bonds, sizeof(want));
+    s_bond_writes = s_bond_fail = 0;
+
+    /* No valid address: nothing is touched */
+    assert(t3_ble_bond_repair(&ops, NULL, pc, zero) == -1 && t3_ble_bond_repair(&ops, NULL, pc, ff) == -1);
+    assert(t3_ble_bond_repair(&ops, NULL, zero, me) == -1 && s_bond_writes == 0);
+
+    /* Failed and lost writes are reported, and tried again next time */
+    s_bond_fail = 1;
+    assert(t3_ble_bond_repair(&ops, NULL, pc, me) == -1);
+    s_bond_fail = 2;
+    assert(t3_ble_bond_repair(&ops, NULL, pc, me) == -1 && s_bond_writes == 4);
+    assert(memcmp(want, s_bonds, sizeof(want)) == 0);
+    s_bond_fail = s_bond_writes = 0;
+
+    /* Only the pairings of this device, only the missing address, and only once */
+    assert(t3_ble_bond_repair(&ops, NULL, pc, me) == 2 && s_bond_writes == 2);
+    memcpy(&want[3][0x26], me, 6U);
+    memcpy(&want[5][0x26], me, 6U);
+    assert(memcmp(want, s_bonds, sizeof(want)) == 0);
+    assert(t3_ble_bond_repair(&ops, NULL, pc, me) == 0 && s_bond_writes == 2);
+}
+
 /* Pairing requirement: fs is mounted, without /cfg/ble_pair.bin */
 static void test_ble_pair(t3_fs_engine_t *fs)
 {
@@ -2337,6 +2402,7 @@ static void test_ble_pair(t3_fs_engine_t *fs)
     t3_ble_pair_view_t v;
     s_pair_stored = 0U;
     s_pair_clear_rc = 0;
+    test_ble_bond_repair();
 
     /* Not loaded yet: nobody pairs, SCPI stays usable */
     t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
@@ -2444,7 +2510,7 @@ static void test_ble_pair(t3_fs_engine_t *fs)
     fs->mounted = 0U;
     t3_ble_pair_request(p, T3_BLE_PAIR_REQ_ON);
     (void)t3_ble_pair_poll(p, 4U);
-    assert(p->require == 1U && p->result == T3_BLE_PAIR_RES_SAVE_FAIL);
+    assert(p->require == 1U && p->unsaved == T3_BLE_PAIR_UNSAVED_REQUIRE);
     fs->mounted = 1U;
 
     /* Damaged or short file: on */
@@ -2461,7 +2527,7 @@ static void test_ble_pair(t3_fs_engine_t *fs)
     /* File system not mounted: on, paired devices still work, and the meter can switch it off */
     fs->mounted = 0U;
     t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
-    assert(t3_ble_pair_load(p) == -1 && p->require == 1U && p->result == T3_BLE_PAIR_RES_LOAD_FAIL);
+    assert(t3_ble_pair_load(p) == -1 && p->require == 1U && p->unsaved == T3_BLE_PAIR_UNREADABLE);
     t3_ble_pair_on_connect(p, 0U);
     assert(t3_ble_pair_allowed(p) == 0U && t3_ble_pair_on_request(p, 0U) == 0);
     t3_ble_pair_on_disconnect(p);
@@ -2471,12 +2537,12 @@ static void test_ble_pair(t3_fs_engine_t *fs)
     t3_ble_pair_on_disconnect(p);
     t3_ble_pair_request(p, T3_BLE_PAIR_REQ_OFF);
     (void)t3_ble_pair_poll(p, 5U);
-    assert(p->require == 0U && p->result == T3_BLE_PAIR_RES_SAVE_FAIL);
+    assert(p->require == 0U && p->unsaved == (T3_BLE_PAIR_UNSAVED_REQUIRE | T3_BLE_PAIR_UNREADABLE));
 
     /* Formatting repairs it; a new file system starts with pairing off */
     assert(t3_fs_format(fs) == 0 && fs->mounted);
     t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
-    assert(t3_ble_pair_load(p) == 0 && p->require == 0U && p->result == T3_BLE_PAIR_RES_OK);
+    assert(t3_ble_pair_load(p) == 0 && p->require == 0U && p->unsaved == 0U);
 
     /* A client can neither delete the setting nor format it away */
     t3_ble_pair_request(p, T3_BLE_PAIR_REQ_ON);
@@ -2524,8 +2590,24 @@ static void test_ble_pair(t3_fs_engine_t *fs)
     fs->mounted = 0U;
     t3_ble_pair_request(p, T3_BLE_PAIR_REQ_RADIO_OFF);
     (void)t3_ble_pair_poll(p, 16U);
-    assert(p->radio_off == 1U && p->result == T3_BLE_PAIR_RES_RADIO_SAVE_FAIL);
+    assert(p->radio_off == 1U && p->unsaved == T3_BLE_PAIR_UNSAVED_RADIO);
+    /* Still shown after other requests, until it is really saved. They try again. */
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_FORGET);
+    (void)t3_ble_pair_poll(p, 16U);
+    (void)t3_ble_pair_poll(p, 16U);
+    t3_ble_pair_get_view(p, 16U, &v);
+    assert(v.radio_off == 1U && v.unsaved == T3_BLE_PAIR_UNSAVED_RADIO);
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_OFF);
+    (void)t3_ble_pair_poll(p, 16U);
+    assert(p->unsaved == (T3_BLE_PAIR_UNSAVED_RADIO | T3_BLE_PAIR_UNSAVED_REQUIRE));
     fs->mounted = 1U;
+    (void)t3_ble_pair_poll(p, 16U);
+    assert(p->unsaved != 0U);
+    t3_ble_pair_request(p, T3_BLE_PAIR_REQ_FORGET);
+    (void)t3_ble_pair_poll(p, 16U);
+    assert(p->unsaved == 0U);
+    t3_ble_pair_init(p, fs, &s_test_pair_ops, NULL);
+    assert(t3_ble_pair_load(p) == 0 && p->radio_off == 1U && p->require == 0U && p->unsaved == 0U);
     t3_ble_pair_request(p, T3_BLE_PAIR_REQ_RADIO_ON);
     (void)t3_ble_pair_poll(p, 17U);
     t3_ble_pair_request(p, T3_BLE_PAIR_REQ_OFF);

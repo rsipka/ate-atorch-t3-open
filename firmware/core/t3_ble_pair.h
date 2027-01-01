@@ -39,11 +39,13 @@ enum {
 enum {
     T3_BLE_PAIR_RES_OK = 0,
     T3_BLE_PAIR_RES_PAIRED,     /* a device paired in the last window */
-    T3_BLE_PAIR_RES_CLEAR_FAIL, /* stored pairings could not be removed */
-    T3_BLE_PAIR_RES_SAVE_FAIL,  /* works now, but is lost on power off */
-    T3_BLE_PAIR_RES_LOAD_FAIL,  /* saved setting unreadable: on until changed on the meter */
-    T3_BLE_PAIR_RES_RADIO_SAVE_FAIL /* Bluetooth on/off works now, but is lost on power off */
+    T3_BLE_PAIR_RES_CLEAR_FAIL  /* stored pairings could not be removed */
 };
+
+/* What is wrong with the saved settings. Stays until they have been saved. */
+#define T3_BLE_PAIR_UNSAVED_REQUIRE 1U /* works now, but is lost on power off */
+#define T3_BLE_PAIR_UNSAVED_RADIO   2U
+#define T3_BLE_PAIR_UNREADABLE      4U /* pairing required until the setting is changed on the meter */
 
 typedef struct {
     void     (*lock)(void *ctx);
@@ -60,6 +62,7 @@ typedef struct {
     uint8_t  connected;
     uint8_t  encrypted;
     uint8_t  result;    /* T3_BLE_PAIR_RES_* */
+    uint8_t  unsaved;   /* T3_BLE_PAIR_UNSAVED_*, T3_BLE_PAIR_UNREADABLE */
     uint16_t window_s;  /* seconds left, 0 = closed */
     uint16_t count;
     uint32_t refused;   /* pairing attempts refused since boot */
@@ -80,6 +83,9 @@ typedef struct {
     uint8_t  window;
     uint8_t  req;
     uint8_t  result;
+    uint8_t  unsaved;        /* T3_BLE_PAIR_UNSAVED_*, T3_BLE_PAIR_UNREADABLE */
+    uint8_t  disk_require;   /* as last read or saved */
+    uint8_t  disk_radio_off;
     uint16_t count;
     uint32_t window_ms;
     uint32_t conn_ms;
@@ -111,6 +117,22 @@ int  t3_ble_pair_poll(t3_ble_pair_t *p, uint32_t now_ms);
 
 void t3_ble_pair_get_view(t3_ble_pair_t *p, uint32_t now_ms, t3_ble_pair_view_t *out);
 int  t3_ble_pair_get_status(t3_ble_pair_t *p, uint32_t now_ms, char *buf, size_t cap);
+
+/* One stored pairing in the library's flash list (remote_device_list.c of btstack.a) */
+#define T3_BLE_BOND_MAX   10U
+#define T3_BLE_BOND_BYTES 59U
+typedef struct {
+    int (*read)(void *ctx, unsigned idx, uint8_t *rec); /* both return T3_BLE_BOND_BYTES when done */
+    int (*write)(void *ctx, unsigned idx, const uint8_t *rec);
+} t3_ble_bond_ops_t;
+
+/* The library uses a stored pairing only if it holds the meter's own address, but stores that only if the
+ * other device sent its identity while pairing. Linux doesn't, so its pairing is never found again. This
+ * fills the address in where it is missing in a pairing of this peer, and changes nothing else. Addresses:
+ * most significant byte first. Returns how many were repaired, or -1 if an address is not valid or a
+ * record does not read back as written. */
+int t3_ble_bond_repair(const t3_ble_bond_ops_t *ops, void *ctx, const uint8_t peer[6],
+                       const uint8_t local[6]);
 
 #ifdef __cplusplus
 }

@@ -517,7 +517,7 @@ static void check_cfg_ble(const char *dir, uint8_t theme)
     run_ui(5);
     CHECK(s_pair_req == T3_BLE_PAIR_REQ_NONE && s_page == PAGE_CFG_BLE);
 
-    s_pair.result = T3_BLE_PAIR_RES_SAVE_FAIL;
+    s_pair.unsaved = T3_BLE_PAIR_UNSAVED_REQUIRE | T3_BLE_PAIR_UNSAVED_RADIO;
     run_ui(20);
     shot(dir, theme, "CFG_BLE_NOSAVE");
     memset(&s_pair, 0, sizeof(s_pair));

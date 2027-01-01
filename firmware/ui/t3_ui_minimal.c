@@ -3332,6 +3332,7 @@ static __attribute__((noinline)) void render_cfg_ble(const t3_meas_snapshot_t *s
                     ((uint64_t)v.encrypted << 11) |
                     ((uint64_t)(v.result & 7U) << 32) |
                     ((uint64_t)v.radio_off << 35) |
+                    ((uint64_t)(v.unsaved & 7U) << 36) |
                     ((uint64_t)ask << 14) |
                     ((uint64_t)(v.window_s & 0xFFU) << 16) |
                     ((uint64_t)(v.count & 0xFFU) << 24);
@@ -3349,11 +3350,10 @@ static __attribute__((noinline)) void render_cfg_ble(const t3_meas_snapshot_t *s
 
     draw_cfg_row(24, 46, "REQUIRE PAIRING" UI_TAP_SFX,
                  (ask == BLE_ASK_OFF) ? UI_AGAIN ": OFF" :
-                 (v.result == T3_BLE_PAIR_RES_SAVE_FAIL) ? (v.require ? "ON, NOT SAVED" : "OFF, NOT SAVED") :
-                 (v.result == T3_BLE_PAIR_RES_LOAD_FAIL) ? "ON, READ ERROR" :
+                 (v.unsaved & T3_BLE_PAIR_UNSAVED_REQUIRE) ? (v.require ? "ON, NOT SAVED" : "OFF, NOT SAVED") :
+                 (v.unsaved & T3_BLE_PAIR_UNREADABLE) ? "ON, READ ERROR" :
                  v.require ? "ON" : "OFF",
-                 (ask == BLE_ASK_OFF || v.result == T3_BLE_PAIR_RES_SAVE_FAIL ||
-                  v.result == T3_BLE_PAIR_RES_LOAD_FAIL) ? amber : v.require ? green : grey, 0);
+                 (ask == BLE_ASK_OFF || (v.unsaved & (T3_BLE_PAIR_UNSAVED_REQUIRE | T3_BLE_PAIR_UNREADABLE))) ? amber : v.require ? green : grey, 0);
     strip_clear(bg_main, 1); flush_strip(70, 1);
 
     if (v.window_s) snprintf(val, sizeof(val), "OPEN %u S", (unsigned)v.window_s);
@@ -3372,9 +3372,9 @@ static __attribute__((noinline)) void render_cfg_ble(const t3_meas_snapshot_t *s
 
     draw_cfg_row(165, 46, "BLUETOOTH" UI_TAP_SFX,
                  (ask == BLE_ASK_RADIO) ? UI_AGAIN ": OFF" :
-                 (v.result == T3_BLE_PAIR_RES_RADIO_SAVE_FAIL) ? (v.radio_off ? "OFF, NOT SAVED" : "ON, NOT SAVED") :
+                 (v.unsaved & T3_BLE_PAIR_UNSAVED_RADIO) ? (v.radio_off ? "OFF, NOT SAVED" : "ON, NOT SAVED") :
                  v.radio_off ? "OFF" : !v.connected ? "ON" : v.encrypted ? "ENCRYPTED" : "NOT ENCRYPTED",
-                 (ask == BLE_ASK_RADIO || v.result == T3_BLE_PAIR_RES_RADIO_SAVE_FAIL) ? amber :
+                 (ask == BLE_ASK_RADIO || (v.unsaved & T3_BLE_PAIR_UNSAVED_RADIO)) ? amber :
                  v.radio_off ? grey : (!v.connected || v.encrypted) ? green : amber, 0);
 
     draw_footer("SET", "MENU", "HOME");
