@@ -301,6 +301,16 @@ def main() -> int:
     )
     write_lf(p, txt)
 
+    # 3c. Backlight dimming at 48 kHz instead of 10 kHz, which could be heard below 100 % brightness
+    p, txt = load_base("cpu/br35/ui_driver/lcd_drive/lcd_drive.c")
+    txt = replace_once(
+        txt,
+        "power_gate_pwm_init(lcd_dat->pin_bl, 10000, 0);",
+        "power_gate_pwm_init(lcd_dat->pin_bl, 48000, 0); // F1: above hearing",
+        "lcd_drive.c (backlight PWM frequency)",
+    )
+    write_lf(p, txt)
+
     # 4. ui_app_def.h -> keep ST7789V LCD driver enabled without LVGL/JLUI
     p, txt = load_base("apps/watch/include/ui/ui_app_def.h")
     txt = replace_once(

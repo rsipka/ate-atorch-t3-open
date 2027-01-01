@@ -24,6 +24,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Steady Readings No Longer Fill the Graphs:** `V+I`, `V+P`, `I+P` and `USB/TEMP` (`NTC`) draw each reading as a thin line, with the minimum to maximum of each column dimmed behind it. The scale covers at least `100 mV`, `50 mA`, the power that matches them, and `5 °C`, so it no longer zooms in on the measuring noise. The corner labels show the ends of the scale.
 - **Brightness & Screen Off Time (`SETTINGS` → `DISPLAY`, `DISPlay:BRIGhtness`, `DISPlay:TIMeout`; `firmware/ui/t3_ui_minimal.c`, `firmware/ui/t3_ui_style.{h,c}`, `firmware/core/t3_sampler.c`):**
   - `BRIGHTNESS` `10` to `100 %` in steps of `10` (default `50 %`; it was fixed at `100 %`), and `SCREEN OFF AFTER` never (default), `1`, `2`, `5`, `10`, or `30` minutes without touch or key. Measuring continues while the screen is dark. The touch or key press that wakes it does nothing else; popups, advisories, and firmware installation wake it too.
+  - Below `100 %` the backlight is switched at `48 kHz` (the vendor driver uses `10 kHz`, which can be heard; `scripts/apply_f1_overlay.py`).
   - Saved in `/cfg/ui.bin` in bits that were `0` before. Firmware without these settings falls back to its default display settings if either is changed from its default.
   - The `CFG_DISP` rows are `36 px` high now; the `V` / `A` / `W` colour sample is gone.
 - **Bluetooth Pairing (`SETTINGS` → `BLE`, `SYSTem:COMMunicate:BLE:PAIR?`; `firmware/core/t3_ble_pair.{h,c}`, `firmware/transport/t3_ble_scpi.c`, `scripts/apply_f1_overlay.py`):**
