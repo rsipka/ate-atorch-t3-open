@@ -54,6 +54,39 @@ static volatile uint32_t s_tx_bytes      = 0;
 
 static t3_scpi_chan_t s_ble_chan;
 
+extern bool ble_list_delete_device(u8 *conn_addr, u8 conn_addr_type);
+#define T3_PAIR_LIST_MAX 10
+static uint8_t s_peer_type = 0U;
+static uint8_t s_peer_addr[6]; /* most significant byte first, as in the library's list */
+
+/* One stored pairing in the library's flash list (59 bytes, remote_device_list.c of btstack.a) */
+extern int  syscfg_read(uint16_t item_id, void *buf, uint16_t len);
+extern int  syscfg_write(uint16_t item_id, const void *buf, uint16_t len);
+extern void hci_ll_get_link_local_address(uint16_t con_handle, uint8_t *addr_type, uint8_t *addr_le);
+#define T3_PAIR_ITEM_ID     0x76U /* first of T3_PAIR_LIST_MAX */
+#define T3_PAIR_ITEM_BYTES  0x3BU
+#define T3_PAIR_ITEM_LOCAL  0x26U /* the meter's own address */
+#define T3_PAIR_ITEM_MARK   0x2CU /* low four bits 0xA: in use */
+
+/* The library uses a stored pairing only if it holds the meter's own address, but stores that
+ * only if the other device sent its identity while pairing. Linux doesn't, so its pairing was
+ * never found again. Fill it in before the library looks for the key: this runs in the same
+ * task, ahead of the key request. Writes flash only after a new pairing. */
+static void ble_pair_list_fix(uint16_t con_handle)
+{
+    uint8_t type = 0U, le[6] = { 0 }, item[T3_PAIR_ITEM_BYTES];
+    hci_ll_get_link_local_address(con_handle, &type, le);
+    for (uint16_t id = T3_PAIR_ITEM_ID; id < T3_PAIR_ITEM_ID + T3_PAIR_LIST_MAX; id++) {
+        if (syscfg_read(id, item, sizeof(item)) != (int)sizeof(item) || (item[T3_PAIR_ITEM_MARK] & 0x0FU) != 0x0AU) continue;
+        int differs = 0;
+        for (int i = 0; i < 6; i++) {
+            if (item[T3_PAIR_ITEM_LOCAL + i] != le[5 - i]) differs = 1;
+            item[T3_PAIR_ITEM_LOCAL + i] = le[5 - i];
+        }
+        if (differs) (void)syscfg_write(id, item, sizeof(item));
+    }
+}
+
 /* --- btstack task callbacks (must be fast & non-blocking) --- */
 
 int t3_ble_scpi_on_connect_ex(uint16_t con_handle, uint8_t addr_type, const uint8_t peer_le6[6])
@@ -68,6 +101,11 @@ int t3_ble_scpi_on_connect_ex(uint16_t con_handle, uint8_t addr_type, const uint
                              (int32_t)addr_type, (int32_t)con_handle);
         return -1;
     }
+    if (peer_le6) {
+        s_peer_type = addr_type;
+        for (int i = 0; i < 6; i++) s_peer_addr[i] = peer_le6[5 - i];
+    }
+    ble_pair_list_fix(con_handle);
     t3_sampler_ble_pair_on_connect();
     s_acl_denied    = 0;
     s_connected     = 1;
@@ -139,6 +177,8 @@ static void t3_ble_sm_handler(uint8_t packet_type, uint16_t channel, uint8_t *pa
             os_sem_post(&s_rx_sem);
             return;
         }
+        /* The library finds the oldest pairing of an address first: remove it before the new one */
+        for (int i = 0; i < T3_PAIR_LIST_MAX && ble_list_delete_device(s_peer_addr, s_peer_type); i++) { }
         sm_just_works_confirm(con_handle);
     }
     rcsp_user_cbk_sm_packet_handler(packet_type, channel, packet, size);

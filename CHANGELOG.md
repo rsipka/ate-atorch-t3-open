@@ -28,6 +28,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Bluetooth Pairing (`SETTINGS` → `BLE`, `SYSTem:COMMunicate:BLE:PAIR?`; `firmware/core/t3_ble_pair.{h,c}`, `firmware/transport/t3_ble_scpi.c`, `scripts/apply_f1_overlay.py`):**
   - `REQUIRE PAIRING` (default `OFF`, saved in `/cfg/ble_pair.bin`): only paired devices can use the meter over Bluetooth, and the link is encrypted. `PAIR NEW DEVICE` opens pairing for 60 seconds; `FORGET ALL DEVICES` removes all pairings. Can be changed only on the meter, not over SCPI or with `DIAG:TOUCh:TAP`.
   - Pairing stays required when the setting or the file system can't be read. `MMEMory:DELete` refuses the setting file, and `MMEMory:FORMat` is refused while pairing is required.
+  - Paired Linux PCs can reconnect: the vendor library didn't find their stored pairing again. Pairing a device again replaces its old pairing.
   - Classic Bluetooth no longer answers searches or accepts connections; PCs could list the meter as the headset `wallpaper_adv`.
   - `DIAGNOSTICS` in `SETTINGS` is now the left half of its row (`DIAG`).
 
