@@ -1989,6 +1989,7 @@ typedef struct {
     t3_ota_t ota;
     uint8_t  diag_unlocked;
     uint8_t  ota_armed;
+    t3_ota_grant_t grant;
     uint32_t wdt_pets;
     uint32_t reboots;
     uint32_t paints;
@@ -2148,14 +2149,20 @@ static void ota_sim_delay_ms(void *ctx, uint32_t ms)
     assert(ota_sim_storage_is_protected()); /* what SCPI could try while a verify or install runs */
     if (s_ota_cancel_in && --s_ota_cancel_in == 0U) s_osim.ota.cancel = 1U;
 }
+/* As in t3_sampler.c */
+static uint8_t ota_scpi_ok(ota_sim_t *s, uint8_t begin) {
+    return t3_ota_grant_check(&s->grant, s->grant.conn, (s->diag_unlocked || s->ota_armed) ? 1U : 0U, begin);
+}
 static int ota_scpi_begin(void *ctx, uint32_t tl, uint32_t crc, uint8_t cl) {
     ota_sim_t *s = (ota_sim_t *)ctx;
-    if (!s->ota_armed) return -221; /* as in ops_ota_begin(): SYST:DIAG ON is not enough */
+    if (!ota_scpi_ok(s, 1U)) return -221;
     return t3_ota_begin(&s->ota, tl, crc, cl);
 }
 static int ota_scpi_data(void *ctx, uint32_t off, const char *b64, size_t bl) {
+    ota_sim_t *s = (ota_sim_t *)ctx;
     int mm = 0;
-    return t3_ota_data(&((ota_sim_t *)ctx)->ota, off, b64, bl, &mm);
+    if (!ota_scpi_ok(s, 0U)) return -221;
+    return t3_ota_data(&s->ota, off, b64, bl, &mm);
 }
 static int ota_scpi_pos(void *ctx, char *buf, size_t cap) {
     return t3_ota_pos(&((ota_sim_t *)ctx)->ota, buf, cap);
@@ -2171,14 +2178,17 @@ static int ota_scpi_verify(void *ctx, char *buf, size_t cap) {
     }
     return 0;
 }
-static int ota_scpi_commit(void *ctx) { return t3_ota_commit(&((ota_sim_t *)ctx)->ota); }
+static int ota_scpi_commit(void *ctx) {
+    ota_sim_t *s = (ota_sim_t *)ctx;
+    return ota_scpi_ok(s, 0U) ? t3_ota_commit(&s->ota) : -221;
+}
 static int ota_scpi_abort(void *ctx) {
     ota_sim_t *s = (ota_sim_t *)ctx; s->ota_armed = 0U;
     return t3_ota_abort(&s->ota);
 }
 static int ota_scpi_status(void *ctx, char *buf, size_t cap) {
     ota_sim_t *s = (ota_sim_t *)ctx;
-    return t3_ota_status(&s->ota, s->ota_armed, buf, cap);
+    return t3_ota_status(&s->ota, (s->diag_unlocked || s->ota_armed) ? 1U : 0U, buf, cap);
 }
 static int ota_scpi_diag_set(void *ctx, uint8_t u, uint8_t src) {
     (void)src; ((ota_sim_t *)ctx)->diag_unlocked = u ? 1U : 0U; return 0;
@@ -8382,7 +8392,7 @@ int main(int argc, char **argv)
         cap_clear(&ocap);
         t3_scpi_chan_init(&och, 0, cap_write, &ocap);
 
-        /* 1. DIAG_LOCKED,25 when ota_armed == 0 */
+        /* 1. DIAG_LOCKED,25 when locked and ota_armed == 0 */
         send_and_expect(&och, &ocap, "SYST:OTA:BEG 1024,0x12345678\n", "");
         send_and_expect(&och, &ocap, "SYST:ERR?\n", "-200,\"Execution error\"\n");
         g_pass++;
@@ -8442,14 +8452,10 @@ int main(int argc, char **argv)
         assert(s_osim.ota.state == T3_OTA_IDLE && s_osim.ota_armed == 0U);
         g_pass++;
 
-        /* 4. Full stream + out-of-order DATA recovery + VERify? + COMMit. SYST:DIAG ON alone is refused. */
+        /* 4. Full stream + out-of-order DATA recovery + VERify? + COMMit. SYST:DIAG ON is enough to start. */
         send_and_expect(&och, &ocap, "SYST:DIAG ON\n", "");
         snprintf(cmd, sizeof(cmd), "SYST:OTA:BEG %lu,0x%08lX,1\n",
                  (unsigned long)total_len, (unsigned long)file_crc);
-        send_and_expect(&och, &ocap, cmd, "");
-        send_and_expect(&och, &ocap, "SYST:ERR?\n", "-200,\"Execution error\"\n");
-        assert(s_osim.ota.state == T3_OTA_IDLE);
-        s_osim.ota_armed = 1U;
         send_and_expect(&och, &ocap, cmd, "");
         send_and_expect(&och, &ocap, "SYST:ERR?\n", "0,\"No error\"\n");
 
@@ -8469,6 +8475,30 @@ int main(int argc, char **argv)
                 assert(sscanf(ocap.buf, "%u,%lu,%lu,0x%lX,%lu", &st, &wr, &tot, &rcrc, &mm) == 5);
                 assert(wr == off && mm == 1UL);
                 injected_drop = 1;
+
+                /* The permission lasts for the connection, and after a disconnect with SYST:DIAG ON */
+                snprintf(cmd, sizeof(cmd), "SYST:OTA:DATA %lu,\"%s\"\n", (unsigned long)off, b64);
+                t3_ota_grant_disconnect(&s_osim.grant);
+                send_and_expect(&och, &ocap, cmd, "");
+                assert(s_osim.ota.written_bytes == off + ch_sz);
+                send_and_expect(&och, &ocap, "SYST:DIAG OFF\n", "");
+                off += ch_sz;
+                ch_sz = (total_len - off > T3_OTA_MAX_CHUNK_B) ? T3_OTA_MAX_CHUNK_B : (total_len - off);
+                ota_test_b64_enc(t3o1 + off, ch_sz, b64);
+                snprintf(cmd, sizeof(cmd), "SYST:OTA:DATA %lu,\"%s\"\n", (unsigned long)off, b64);
+                send_and_expect(&och, &ocap, cmd, "");
+                assert(s_osim.ota.written_bytes == off + ch_sz);
+                off += ch_sz;
+                /* Another connection can't go on, or start again, until OTA ARM */
+                ch_sz = (total_len - off > T3_OTA_MAX_CHUNK_B) ? T3_OTA_MAX_CHUNK_B : (total_len - off);
+                ota_test_b64_enc(t3o1 + off, ch_sz, b64);
+                snprintf(cmd, sizeof(cmd), "SYST:OTA:DATA %lu,\"%s\"\n", (unsigned long)off, b64);
+                t3_ota_grant_disconnect(&s_osim.grant);
+                send_and_expect(&och, &ocap, "*CLS\n", "");
+                send_and_expect(&och, &ocap, cmd, "");
+                send_and_expect(&och, &ocap, "SYST:ERR?\n", "-221,\"Settings conflict\"\n");
+                assert(s_osim.ota.written_bytes == off);
+                s_osim.ota_armed = 1U;
             }
             snprintf(cmd, sizeof(cmd), "SYST:OTA:DATA %lu,\"%s\"\n", (unsigned long)off, b64);
             assert(strlen(cmd) <= 240U);
@@ -8543,6 +8573,25 @@ int main(int argc, char **argv)
         assert(t3_ota_verify(&s_osim.ota, NULL, NULL, 0U) == 0);
         s_osim.paints = 0U;
         g_pass++;
+
+        /* A verified package stays after a disconnect, but another connection can't install it. Starting a new
+         * update needs a permission at that moment, the one from before is not enough. */
+        s_osim.ota_armed = 0U;
+        snprintf(cmd, sizeof(cmd), "SYST:OTA:BEG %lu,0x%08lX\n", (unsigned long)total_len, (unsigned long)file_crc);
+        send_and_expect(&och, &ocap, cmd, "");
+        send_and_expect(&och, &ocap, "SYST:ERR?\n", "-200,\"Execution error\"\n");
+        t3_ota_grant_disconnect(&s_osim.grant);
+        send_and_expect(&och, &ocap, "SYST:OTA:COMM\n", "");
+        send_and_expect(&och, &ocap, "SYST:ERR?\n", "-221,\"Settings conflict\"\n");
+        assert(s_osim.paints == 0U && s_osim.reboots == 0U && s_osim.ota.state == T3_OTA_VERIFIED);
+        /* Disconnected while the permission was being checked: refused, and not passed on */
+        uint32_t conn = s_osim.grant.conn;
+        t3_ota_grant_disconnect(&s_osim.grant);
+        assert(!t3_ota_grant_check(&s_osim.grant, conn, 1U, 0U) && !ota_scpi_ok(&s_osim, 0U));
+        /* New permission, then it runs out on the same connection */
+        s_osim.ota_armed = 1U;
+        assert(ota_scpi_ok(&s_osim, 0U));
+        s_osim.ota_armed = 0U;
 
         send_and_expect(&och, &ocap, "SYST:OTA:COMM\n", "");
         send_and_expect(&och, &ocap, "SYST:ERR?\n", "0,\"No error\"\n");

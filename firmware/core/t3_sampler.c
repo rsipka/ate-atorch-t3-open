@@ -2028,6 +2028,7 @@ static void sampler_diag_restore_side_effects(void)
 }
 
 static volatile uint8_t s_ota_vfy_run = 0U;
+static t3_ota_grant_t   s_ota_grant;
 static volatile uint8_t s_ota_vfy_remote = 0U; /* a SCPI client waits for the result */
 static void ota_verify_task_kill(void);
 
@@ -2335,6 +2336,7 @@ int t3_sampler_set_remote_lock(uint8_t locked, uint8_t src)
 void t3_sampler_on_ble_disconnect(void)
 {
     /* Fast, non-blocking path called from btstack disconnect callback (no mutex) */
+    t3_ota_grant_disconnect(&s_ota_grant);
     if (s_ota_vfy_remote) s_ota.cancel = 1U; /* unblock any running SYST:OTA:VERify? within <= 20 ms */
     if (s_rem_locked) {
         s_rem_locked = 0U;
@@ -4470,11 +4472,22 @@ static void ota_verify_start(void)
     }
 }
 
+static uint8_t ota_allowed_now(void)
+{
+    return (t3_sampler_diag_is_unlocked() || t3_ui_is_ota_armed(NULL)) ? 1U : 0U;
+}
+
+static uint8_t ota_remote_ok(uint8_t begin)
+{
+    uint32_t conn = s_ota_grant.conn;
+    uint8_t  now  = ota_allowed_now();
+    return t3_ota_grant_check(&s_ota_grant, conn, now, begin);
+}
+
 static int ops_ota_begin(void *ctx, uint32_t total_len, uint32_t file_crc32, uint8_t clear_logs)
 {
     (void)ctx;
-    /* Only OTA ARM on the meter: SYST:DIAG ON can be sent by anyone in range */
-    if (!t3_ui_is_ota_armed(NULL)) return -221;
+    if (!ota_remote_ok(1U)) return -221;
     if (s_ota_vfy_run) return -200;
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();
@@ -4486,6 +4499,7 @@ static int ops_ota_begin(void *ctx, uint32_t total_len, uint32_t file_crc32, uin
 static int ops_ota_data(void *ctx, uint32_t offset, const char *b64_str, size_t b64_len)
 {
     (void)ctx;
+    if (!ota_remote_ok(0U)) return -221;
     if (s_ota_vfy_run) return -200;
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();
@@ -4529,9 +4543,8 @@ static int ops_ota_verify(void *ctx, char *buf, size_t cap)
     return 0;
 }
 
-static int ops_ota_commit(void *ctx)
+static int ota_commit_run(void)
 {
-    (void)ctx;
     if (s_ota_vfy_run) return -200;
     ota_verify_task_kill();
     os_mutex_pend(&s_ota_mutex, 0);
@@ -4539,6 +4552,16 @@ static int ops_ota_commit(void *ctx)
     int rc = t3_ota_commit(&s_ota);
     os_mutex_post(&s_ota_mutex);
     return rc;
+}
+
+static int ops_ota_commit(void *ctx)
+{
+    (void)ctx;
+    if (!ota_remote_ok(0U)) {
+        t3_sampler_log_event(T3_EVSEV_WARN, T3_EVSRC_SYS, "OTA_ERR", (int32_t)T3_OTA_REQ_INSTALL, -221);
+        return -221;
+    }
+    return ota_commit_run();
 }
 
 static int ops_ota_abort(void *ctx)
@@ -4558,7 +4581,7 @@ static int ops_ota_abort(void *ctx)
 static int ops_ota_status(void *ctx, char *buf, size_t cap)
 {
     (void)ctx;
-    uint8_t armed = t3_ui_is_ota_armed(NULL);
+    uint8_t armed = ota_allowed_now();
     if (s_ota_vfy_run) return t3_ota_status(&s_ota, armed, buf, cap);
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();
@@ -4592,7 +4615,7 @@ void t3_sampler_ota_poll(void)
     if (req == T3_OTA_REQ_VERIFY) {
         ota_verify_start(); /* logs a failure itself */
     } else if (req == T3_OTA_REQ_INSTALL) {
-        rc = ops_ota_commit(NULL); /* reboots; returns only on an error */
+        rc = ota_commit_run(); /* reboots; returns only on an error */
     } else if (req == T3_OTA_REQ_CANCEL) {
         rc = ops_ota_abort(NULL);
     }

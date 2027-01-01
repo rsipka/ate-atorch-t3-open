@@ -130,32 +130,6 @@ def _is_valid_idn(line: str) -> bool:
     return len(parts) == 4 and all(bool(p) for p in parts)
 
 
-def wait_for_arm(cli: ScpiClient, timeout_s: float, poll_s: float = 1.0) -> None:
-    """Wait until an update is allowed. Newer firmware needs OTA ARM on the meter, older accepts SYST:DIAG ON."""
-
-    def armed() -> bool:
-        return cli.query("SYST:OTA:STATus?").split(",")[1:2] == ["1"]
-
-    if armed():
-        return
-    cli.send_line("SYST:DIAG ON")
-    err = cli.query("SYST:ERR?")
-    if not err.startswith("0,"):
-        raise RuntimeError(f"SYST:DIAG ON failed: {err}")
-    if armed():
-        return
-    cli.send_line("SYST:DIAG OFF")
-    deadline = time.monotonic() + timeout_s
-    told = False
-    while not armed():
-        if time.monotonic() >= deadline:
-            raise TimeoutError("OTA ARM was not switched on at the meter. Nothing was sent.")
-        if not told:
-            print("On the meter, open SETTINGS and press OTA ARM. Waiting ...", file=sys.stderr, flush=True)
-            told = True
-        time.sleep(poll_s)
-
-
 def push_ota(
     host: str,
     port: int,
@@ -169,7 +143,6 @@ def push_ota(
     post_timeout_s: float = 180.0,
     expect_version: str | None = None,
     image_model: str | None = None,
-    arm_timeout_s: float = 180.0,
 ) -> dict[str, str]:
     file_crc = zlib.crc32(image) & 0xFFFFFFFF
     total_len = len(image)
@@ -186,7 +159,10 @@ def push_ota(
             upt_before = float(cli.query("SYST:UPT?"))
         except (ValueError, OSError, ConnectionError):
             pass
-        wait_for_arm(cli, arm_timeout_s, min(poll_interval_s, 1.0))
+        cli.send_line("SYST:DIAG ON")
+        err = cli.query("SYST:ERR?")
+        if not err.startswith("0,"):
+            raise RuntimeError(f"SYST:DIAG ON failed: {err}")
 
         cli.send_line(f"SYST:OTA:BEGin {total_len},0x{file_crc:08X},{1 if clear_logs else 0}")
         err = cli.query("SYST:ERR?")

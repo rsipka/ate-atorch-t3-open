@@ -1585,3 +1585,11 @@ int t3_ota_status(const t3_ota_t *ota, uint8_t armed, char *buf, size_t cap)
              (unsigned)verified);
     return 0;
 }
+
+void t3_ota_grant_disconnect(t3_ota_grant_t *g) { g->conn++; }
+
+uint8_t t3_ota_grant_check(t3_ota_grant_t *g, uint32_t conn, uint8_t now, uint8_t begin)
+{
+    if (now) g->granted = conn + 1U;
+    return (g->conn == conn && (now || (!begin && g->granted == conn + 1U))) ? 1U : 0U;
+}

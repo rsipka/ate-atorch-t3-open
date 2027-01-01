@@ -123,9 +123,6 @@ class TestOtaPush(unittest.TestCase):
             "seq_mm": 0,
             "dropped_once": False,
             "committed": False,
-            "polls": 0,
-            "arm_at": 4,  # not armed at first, and SYST:DIAG ON does not help
-            "begun_at": 0,
         }
 
         def server_loop() -> None:
@@ -148,12 +145,7 @@ class TestOtaPush(unittest.TestCase):
                                     state["post_idn_done"] = True
                             elif line == "SYST:ERR?":
                                 conn.sendall(b'0,"No error"\n')
-                            elif line == "SYST:OTA:STATus?":
-                                state["polls"] += 1
-                                armed = 1 if state["polls"] >= state["arm_at"] else 0
-                                conn.sendall(f"0,{armed},0,0,0x00000000,0\n".encode("ascii"))
                             elif line.startswith("SYST:OTA:BEGin "):
-                                state["begun_at"] = state["polls"]
                                 args = line.split(" ", 1)[1].split(",")
                                 state["total"] = int(args[0])
                                 state["expected_crc"] = int(args[1], 0)
@@ -187,8 +179,7 @@ class TestOtaPush(unittest.TestCase):
         th = threading.Thread(target=server_loop, daemon=True)
         th.start()
         try:
-            res = t3_ota_push.push_ota("127.0.0.1", port, img, commit=True, commit_wait_s=0.05, poll_interval_s=0.05)
-            self.assertEqual(state["begun_at"], 4)
+            res = t3_ota_push.push_ota("127.0.0.1", port, img, commit=True, commit_wait_s=0.05)
             self.assertEqual(res["idn_before"], "KSS,T3,000001,0.6.0-old")
             self.assertEqual(res["idn_after"], "KSS,T3,000001,0.6.0-new")
             self.assertTrue(state["dropped_once"])
@@ -243,8 +234,6 @@ class TestOtaPush(unittest.TestCase):
                             elif line == "SYST:OTA:VERify?":
                                 conn.close()
                                 break
-                            elif line == "SYST:OTA:STATus?" and not state["total"]:
-                                conn.sendall(b"0,1,0,0,0x00000000,0\n")
                             elif line == "SYST:OTA:STATus?":
                                 state["stat_calls"] += 1
                                 crc = zlib.crc32(state["buf"]) & 0xFFFFFFFF
@@ -321,8 +310,6 @@ class TestOtaPush(unittest.TestCase):
                                 state["done"] = True
                             elif line == "SYST:ERR?":
                                 conn.sendall(b'0,"No error"\n')
-                            elif line == "SYST:OTA:STATus?":
-                                conn.sendall(b"0,1,0,0,0x00000000,0\n")
                             elif line.startswith("SYST:OTA:BEGin "):
                                 state["total"] = int(line.split(" ", 1)[1].split(",")[0])
                                 state["buf"] = bytearray()

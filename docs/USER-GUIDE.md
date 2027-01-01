@@ -55,7 +55,7 @@ While firmware is sent to the meter over Bluetooth, an update screen covers ever
 | **Failed** | The reason | `RETRY` after a failed check, or `CANCEL` |
 
 - `CANCEL` has to be held for `1 s`. It deletes the uploaded file and turns `OTA ARM` off.
-- An upload can start only within 5 minutes after `SETTINGS` → `OTA ARM` was switched on at the meter.
+- An upload can start within 5 minutes after `SETTINGS` → `OTA ARM` was switched on at the meter, or while the app has sent `SYSTem:DIAGnostic ON`. After a lost connection the app needs one of the two again to go on.
 - `INSTALL` on the meter does not need `OTA ARM` or a Bluetooth connection.
 - The meter keeps measuring and answering commands while it verifies a file. Only an app that starts the check itself has to wait for its result.
 - On the T3 and XT369P, the physical buttons do nothing here, except pressing both for the bootloader. The buttons on the screen are off while the meter is locked; a `REMOTE` lock can still be cleared with the `3 s` touch hold.

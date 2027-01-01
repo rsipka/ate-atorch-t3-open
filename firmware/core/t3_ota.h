@@ -190,6 +190,18 @@ typedef struct {
 } t3_ota_view_t;
 
 void t3_ota_init(t3_ota_t *ota, t3_fs_engine_t *fs, const t3_ota_ops_t *ops, void *ops_ctx);
+/* Permission for a remote update (SYST:DIAG ON or OTA ARM). It lasts for the Bluetooth connection that started
+ * the update, also when OTA ARM runs out meanwhile. After a disconnect, a new permission is needed to go on.
+ * INSTALL on the meter doesn't ask. All zero = no permission. */
+typedef struct {
+    volatile uint32_t conn;    /* counts disconnects */
+    uint32_t          granted; /* conn + 1 of the connection with permission */
+} t3_ota_grant_t;
+void    t3_ota_grant_disconnect(t3_ota_grant_t *g); /* short, no lock: Bluetooth callback */
+/* conn = g->conn, read before now, so that a disconnect in between can't pass the permission on to the next
+ * connection. now = allowed at this moment. begin = 1 for a new update, which an older permission doesn't cover. */
+uint8_t t3_ota_grant_check(t3_ota_grant_t *g, uint32_t conn, uint8_t now, uint8_t begin);
+
 /* Lock-free: a verify holds the OTA mutex for many seconds. pending = step requested, not started yet. */
 void t3_ota_get_view(const t3_ota_t *ota, uint8_t pending, t3_ota_view_t *out);
 int  t3_ota_begin(t3_ota_t *ota, uint32_t total_len, uint32_t file_crc32, uint8_t clear_logs);

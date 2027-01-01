@@ -459,10 +459,12 @@ static void check_cfg_ble(const char *dir, uint8_t theme)
     handle_tap(180, 195);
     CHECK(s_page == PAGE_CFG_BLE);
 
-    /* OTA ARM: on with a tap, never with DIAG:TOUCh:TAP */
+    /* OTA ARM: on and off with a tap, also with DIAG:TOUCh:TAP (needs SYST:DIAG ON, which allows updates anyway) */
     set_page(PAGE_SETTINGS);
     CHECK(t3_ui_diag_tap(120, 165) == 0);
     run_ui(5);
+    CHECK(t3_ui_is_ota_armed(NULL));
+    handle_tap(120, 165);
     CHECK(!t3_ui_is_ota_armed(NULL));
     handle_tap(120, 165);
     CHECK(t3_ui_is_ota_armed(NULL));
@@ -770,10 +772,9 @@ static void check_keys_ble(const char *dir, uint8_t theme)
     HOLD(BR); CHECK(s_page == PAGE_SETTINGS);
     memset(&s_pair, 0, sizeof(s_pair));
 
-    /* OTA ARM: on with the key, never with a remote tap */
+    /* OTA ARM: on and off with the key */
     s_nav_pos[PAGE_SETTINGS] = 6U;
     CHECK(!t3_ui_is_ota_armed(NULL));
-    CHECK(t3_ui_diag_tap(120, 165) == 0); run_ui(5); CHECK(!t3_ui_is_ota_armed(NULL));
     HOLD(FN); CHECK(t3_ui_is_ota_armed(NULL));
     HOLD(FN); CHECK(!t3_ui_is_ota_armed(NULL));
 

@@ -30,7 +30,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `REQUIRE PAIRING` (default `OFF`, saved in `/cfg/ble_pair.bin`): only paired devices can use the meter over Bluetooth, and the link is encrypted. `PAIR NEW DEVICE` opens pairing for 60 seconds; `FORGET ALL DEVICES` removes all pairings. Can be changed only on the meter, not over SCPI or with `DIAG:TOUCh:TAP`.
   - Pairing stays required when the setting or the file system can't be read. `MMEMory:DELete` refuses the setting file, and `MMEMory:FORMat` is refused while pairing is required.
   - Paired Linux PCs can reconnect: the vendor library didn't find their stored pairing again. Pairing a device again replaces its old pairing.
-  - Updates over Bluetooth always need `OTA ARM` on the meter: `SYSTem:DIAGnostic ON` no longer allows `SYSTem:OTA:BEGin`, and `DIAG:TOUCh:TAP` can't arm it. `t3_ota_push.py` waits for it. The vendor Bluetooth services, which include another update path, no longer accept writes.
+  - After a disconnect, `SYSTem:OTA:DATA` and `SYSTem:OTA:COMMit` need a new permission (`OTA ARM`, or `SYSTem:DIAGnostic ON`), so another client can't finish or install an update that was allowed for an earlier connection. `INSTALL` on the meter still works without one.
+  - The vendor Bluetooth services, which include another update path, no longer accept writes.
   - On the B50, the `BLE` page, `OTA ARM` and the firmware update screen work with its two keys.
   - `BLUETOOTH` switches Bluetooth off completely until it is switched on again on the meter; saved with the pairing setting.
   - Classic Bluetooth no longer answers searches or accepts connections; PCs could list the meter as the headset `wallpaper_adv`.
