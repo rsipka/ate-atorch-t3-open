@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - **Better Compressed Update Package (`scripts/t3_ota_push.py`):** About `5 KB` smaller. Firmware since `0.6.0` can install it, but T3 Open Companion needs a version that accepts the new compression settings.
+- **STUDY ONLY, DO NOT FLASH OR MERGE:** On 2027-01-01 a T3 build with these changes (`4d367db`, which also had other features) restarted every `2.3 s`, about `0.5 s` after USB came up, and recorded no crash report. The same features without these changes (`0a84e4c`) run on the same T3. Which change causes it is not known: vendor log, classic Bluetooth, or codecs. Way out of the loop: send the USB bootloader request (`scripts/t3_uboot_probe.py --reboot`) in the short time the meter is on USB, then `scripts/t3_flash_slot.py --skip-reboot`.
 - **Smaller App and Update Package:** The app no longer contains parts of the vendor SDK that the meter does not use, so an update needs less storage and more log data can stay on the meter during it.
   - Vendor debug log on the serial test pin (`PB03`). Crash reports stay in `DIAGnostic:CRASh?`, but `LOG_LEN` is now `0` and `SYSTem:DEBug:LEVel` prints nothing.
   - Classic Bluetooth and its headset and phone profiles. Bluetooth Low Energy, which all clients use, stays.
