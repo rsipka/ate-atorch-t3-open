@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Build Identifier on `ABOUT`:** Shows the same short commit as `SYSTem:INFo:BUILD?`, so builds of one version can be told apart.
+
 ---
 
 ## [0.6.3] — 2026-12-31

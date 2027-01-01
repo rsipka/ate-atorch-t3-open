@@ -3159,9 +3159,11 @@ static __attribute__((noinline)) void render_about(const t3_meas_snapshot_t *sna
         flush_strip(84, 24);
 
         strip_clear(bg, 24);
-        snprintf(line, sizeof(line), "BAROMETER: %s",
+        snprintf(line, sizeof(line), "BARO: %s",
                  (baro_kind == 2U) ? "ENS220" : ((baro_kind == 1U) ? "BMP280" : "NONE"));
         strip_draw_str_med(8, 7, 24, line, c3);
+        snprintf(line, sizeof(line), "BUILD %.7s", T3_BUILD_SHA);  /* tells builds of one version apart */
+        strip_draw_str_med(DISP_W - 8 - (int)strlen(line) * 8, 7, 24, line, c2);
         flush_strip(112, 24);
 
         strip_clear(bg, 24);
