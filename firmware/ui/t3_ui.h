@@ -33,10 +33,10 @@ int     t3_ui_set_home_layout(uint8_t layout, uint8_t src);
 int     t3_ui_get_home_layout(uint8_t *out_layout);
 int     t3_ui_set_units(uint8_t on, uint8_t src);
 uint8_t t3_ui_get_units(void);
-/* Display off time and brightness: index, see t3_scr_off_min() and t3_bright_pct(). Saved like the theme. */
+/* Screen off time (index, see t3_scr_off_min()) and brightness (percent, see t3_bright_ok()). Saved like the theme. */
 int     t3_ui_set_scr_off(uint8_t idx, uint8_t src);
 uint8_t t3_ui_get_scr_off(void);
-int     t3_ui_set_bright(uint8_t idx, uint8_t src);
+int     t3_ui_set_bright(uint8_t pct, uint8_t src);
 uint8_t t3_ui_get_bright(void);
 /* Return the backlight to what the UI wants after someone else has set it */
 void    t3_ui_restore_backlight(void);

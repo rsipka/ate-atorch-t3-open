@@ -1282,6 +1282,8 @@ typedef struct {
     /* V / A / W letters on HOME (0 / 1); saved to flash, preserved across *RST */
     int  (*set_units)(void *user_ctx, uint8_t on);
     int  (*get_units)(void *user_ctx, uint8_t *on);
+    int  (*set_bright)(void *user_ctx, uint8_t pct);
+    int  (*get_bright)(void *user_ctx, uint8_t *pct);
 
     /* v0.6.0 Phase 3: 704 KiB LittleFS (MMEMory:*) & standalone logger (DATA:LOG:*) */
     int  (*fs_get_status)(void *user_ctx, char *buf, size_t cap);
