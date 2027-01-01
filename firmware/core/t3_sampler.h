@@ -11,6 +11,7 @@
 #include "t3_vib.h"
 #include "t3_mic.h"
 #include "graph_cascade.h"
+#include "t3_ota.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -171,6 +172,11 @@ void t3_sampler_fs_boot_init(void);
 /* A saved display setting changed: write it from the flush task once the user stops switching. */
 void t3_sampler_ui_cfg_changed(void);
 void t3_sampler_fs_flush_tick(uint32_t now_ms);
+
+/* Update screen: view (lock-free), request a step (t3_ota_req_t), run it (t3_scpi task) */
+void t3_sampler_ota_get_view(t3_ota_view_t *out);
+void t3_sampler_ota_request(uint8_t req);
+void t3_sampler_ota_poll(void);
 
 /* v0.6.0 Phase 6: BLE central peer-MAC allowlist hooks */
 int     t3_sampler_ble_acl_on_connect(uint8_t addr_type, const uint8_t peer_le6[6]);
