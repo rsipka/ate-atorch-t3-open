@@ -63,6 +63,7 @@ typedef struct {
 /* Minutes without touch or key until the display goes dark, 0 = never */
 #define T3_SCR_OFF_COUNT 6U
 uint8_t t3_scr_off_min(uint8_t idx);
+int     t3_scr_off_idx(int32_t min); /* -1 if min is not one of the choices */
 
 /* Backlight in percent, in steps of 10 */
 #define T3_BRIGHT_MIN     10U
