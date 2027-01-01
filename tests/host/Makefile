@@ -79,16 +79,20 @@ $(OUT_DIR)/test_scpi_asan: test_scpi.c $(SCPI_SRCS) $(SHIP_INC)/scpi.h | $(OUT_D
 $(OUT_DIR)/scpi_tcp_server: scpi_tcp_server.c $(SCPI_SRCS) $(SHIP_INC)/scpi.h | $(OUT_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ scpi_tcp_server.c $(SCPI_SRCS) $(LDFLAGS)
 
-$(OUT_DIR)/test_model_xt369p: test_model_xt369p.c $(SCPI_SRCS) $(SHIP_INC)/scpi.h | $(OUT_DIR)
-	$(CC) $(CPPFLAGS) -DT3_MODEL_XT369P=1 $(CFLAGS) -o $@ test_model_xt369p.c $(SCPI_SRCS) $(LDFLAGS)
+$(OUT_DIR)/test_model_xt369p: test_model.c $(SCPI_SRCS) $(SHIP_INC)/scpi.h | $(OUT_DIR)
+	$(CC) $(CPPFLAGS) -DT3_MODEL_XT369P=1 $(CFLAGS) -o $@ test_model.c $(SCPI_SRCS) $(LDFLAGS)
+
+$(OUT_DIR)/test_model_b50: test_model.c $(SCPI_SRCS) $(SHIP_INC)/scpi.h | $(OUT_DIR)
+	$(CC) $(CPPFLAGS) -DT3_MODEL_B50=1 $(CFLAGS) -o $@ test_model.c $(SCPI_SRCS) $(LDFLAGS)
 
 # Only its --verify-t3o1 mode is used (test_ota.py)
 $(OUT_DIR)/test_scpi_xt369p: test_scpi.c $(SCPI_SRCS) $(SHIP_INC)/scpi.h | $(OUT_DIR)
 	$(CC) $(CPPFLAGS) -DT3_MODEL_XT369P=1 $(CFLAGS) -o $@ test_scpi.c $(SCPI_SRCS) $(LDFLAGS)
 
-test-c: $(OUT_DIR)/test_scpi $(OUT_DIR)/test_scpi_xt369p $(OUT_DIR)/test_model_xt369p
+test-c: $(OUT_DIR)/test_scpi $(OUT_DIR)/test_scpi_xt369p $(OUT_DIR)/test_model_xt369p $(OUT_DIR)/test_model_b50
 	$(OUT_DIR)/test_scpi
 	$(OUT_DIR)/test_model_xt369p
+	$(OUT_DIR)/test_model_b50
 
 test-asan: $(OUT_DIR)/test_scpi_asan
 	$(OUT_DIR)/test_scpi_asan
@@ -110,12 +114,18 @@ $(OUT_DIR)/ui_render_xt369p: ui_render.c ../../firmware/ui/t3_ui_minimal.c $(UI_
 	$(CC) -Iui_stub -I../../vendor/open-atorch-t3/include $(CPPFLAGS) -DT3_MODEL_XT369P=1 $(CFLAGS) -std=gnu99 -Wno-format-truncation \
 		$(ASAN_FLAGS) -o $@ ui_render.c $(UI_SRCS) $(ASAN_FLAGS) $(LDFLAGS)
 
+$(OUT_DIR)/ui_render_b50: ui_render.c ../../firmware/ui/t3_ui_minimal.c $(UI_SRCS) $(SHIP_INC)/scpi.h | $(OUT_DIR)
+	$(CC) -Iui_stub -I../../vendor/open-atorch-t3/include $(CPPFLAGS) -DT3_MODEL_B50=1 $(CFLAGS) -std=gnu99 -Wno-format-truncation \
+		$(ASAN_FLAGS) -o $@ ui_render.c $(UI_SRCS) $(ASAN_FLAGS) $(LDFLAGS)
+
 # Pictures end up in $(OUT_DIR)/ui/<theme>_<font>_<page>.ppm
-test-ui: $(OUT_DIR)/ui_render $(OUT_DIR)/ui_render_xt369p
+test-ui: $(OUT_DIR)/ui_render $(OUT_DIR)/ui_render_xt369p $(OUT_DIR)/ui_render_b50
 	mkdir -p $(OUT_DIR)/ui
 	$(OUT_DIR)/ui_render $(OUT_DIR)/ui
 	mkdir -p $(OUT_DIR)/ui-xt369p
 	$(OUT_DIR)/ui_render_xt369p $(OUT_DIR)/ui-xt369p
+	mkdir -p $(OUT_DIR)/ui-b50
+	$(OUT_DIR)/ui_render_b50 $(OUT_DIR)/ui-b50
 
 test: test-c test-py
 

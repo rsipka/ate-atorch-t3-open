@@ -459,6 +459,17 @@ static void check_cfg_ble(const char *dir, uint8_t theme)
     handle_tap(180, 195);
     CHECK(s_page == PAGE_CFG_BLE);
 
+    /* OTA ARM: on with a tap, never with DIAG:TOUCh:TAP */
+    set_page(PAGE_SETTINGS);
+    CHECK(t3_ui_diag_tap(120, 165) == 0);
+    run_ui(5);
+    CHECK(!t3_ui_is_ota_armed(NULL));
+    handle_tap(120, 165);
+    CHECK(t3_ui_is_ota_armed(NULL));
+    handle_tap(120, 165);
+    CHECK(!t3_ui_is_ota_armed(NULL));
+    set_page(PAGE_CFG_BLE);
+
     memset(&s_pair, 0, sizeof(s_pair));
     CHECK(pair_tap(94) == T3_BLE_PAIR_REQ_NONE); /* nothing to open while pairing is not required */
     CHECK(pair_tap(47) == T3_BLE_PAIR_REQ_ON);
@@ -513,6 +524,321 @@ static void check_cfg_ble(const char *dir, uint8_t theme)
     set_page(PAGE_HOME);
 }
 
+static void ota_sim(uint8_t phase, uint8_t pct, uint8_t fail, const char *detail)
+{
+    memset(&s_ota_sim, 0, sizeof(s_ota_sim));
+    s_ota_sim.phase = phase; s_ota_sim.pct = pct; s_ota_sim.fail = fail;
+    s_ota_sim.total_b = 648770U; s_ota_sim.done_b = (phase == T3_OTA_PH_UPLOAD) ? 6487U * pct : 648770U;
+    snprintf(s_ota_sim.detail, sizeof(s_ota_sim.detail), "%s", detail);
+}
+static void ev_ota_ready(void) { ota_sim(T3_OTA_PH_READY, 100U, 0U, ""); }
+static void ev_ota_gone(void)  { memset(&s_ota_sim, 0, sizeof(s_ota_sim)); }
+
+#if !T3_MODEL_HAS_TOUCH
+static void press(u32 keys, int ms)
+{
+    s_draws = s_draw_px = 0; /* unused here, and would overflow in the long waits */
+    s_keys = keys; run_ui(ms / 10);
+    s_keys = 0U;   run_ui(10);
+}
+#define CLICK(k) press((k), 200)
+#define HOLD(k)  press((k), 800)
+#define FN T3_KEY_FN
+#define BR T3_KEY_BR
+
+static void go_home(void)
+{
+    set_page(PAGE_HOME);
+    memset(s_nav_pos, 0, sizeof(s_nav_pos));
+    s_spec_mode = 0U;
+}
+
+/* Every page and setting must be reachable with the two keys alone */
+static void check_keys(const char *dir, uint8_t theme)
+{
+    s_tick_ms = 10U;
+    go_home();
+
+    /* Function steps through the pages and back to HOME; SPECTRUM has two views */
+    static const ui_page_t ring[] = {
+        PAGE_GRAPH_VI, PAGE_GRAPH_VP, PAGE_GRAPH_IP, PAGE_GRAPH_USB, PAGE_GRAPH_RIPP, PAGE_GRAPH_VIB,
+        PAGE_ATT, PAGE_GRAPH_MIC, PAGE_SPEC, PAGE_SPEC, PAGE_BARO, PAGE_ABOUT, PAGE_HOME
+    };
+    for (size_t i = 0U; i < sizeof(ring) / sizeof(ring[0]); i++) {
+        CLICK(FN);
+        CHECK(s_page == ring[i]);
+        CHECK(s_spec_mode == ((i == 9U) ? 1U : 0U));
+    }
+
+    /* Brightness steps the same way back */
+    for (size_t i = sizeof(ring) / sizeof(ring[0]) - 1U; i-- > 0U; ) {
+        CLICK(BR);
+        CHECK(s_page == ring[i]);
+        CHECK(s_spec_mode == ((i == 9U) ? 1U : 0U));
+    }
+    CLICK(BR); CHECK(s_page == PAGE_HOME && s_backlight == T3_BRIGHT_DEFAULT);
+
+    /* A hold acts while the key is still down, and only once. Short contact dropouts change nothing. */
+    s_keys = FN; run_ui(50); CHECK(s_page == PAGE_HOME);
+    s_keys = 0U; run_ui(2);
+    s_keys = FN; run_ui(20); CHECK(s_page == PAGE_MENU);
+    run_ui(120);             CHECK(s_page == PAGE_MENU && s_nav_pos[PAGE_MENU] == 0U);
+    s_keys = 0U; run_ui(10); CHECK(s_page == PAGE_MENU && s_nav_pos[PAGE_MENU] == 0U);
+
+    /* MENU: every tile, backwards and around; the frame is on screen and the old one is gone */
+    static const ui_page_t tiles[6] = {
+        PAGE_GRAPHS, PAGE_VIBMENU, PAGE_GRAPH_MIC, PAGE_SPEC, PAGE_BARO, PAGE_SETTINGS
+    };
+    const u16 sel = rgb565(240, 246, 255);
+    for (int i = 0; i < 6; i++) {
+        const nav_item_t *it = &k_nav_2x3[i];
+        CHECK(s_nav_pos[PAGE_MENU] == i);
+        for (int j = 0; j < 6; j++) {
+            const nav_item_t *o = &k_nav_2x3[j];
+            CHECK((s_fb[(o->y + 30) * DISP_W + o->x + 1] == sel) == (j == i));
+        }
+        if (i == 1) shot(dir, theme, "KEYS_MENU");
+        HOLD(FN);
+        CHECK(s_page == tiles[i]);
+        set_page(PAGE_MENU);
+        run_ui(10);
+        CHECK(s_fb[(it->y + 30) * DISP_W + it->x + 1] == sel);
+        CLICK(FN);
+    }
+    CHECK(s_nav_pos[PAGE_MENU] == 0U);
+    CLICK(BR); CHECK(s_nav_pos[PAGE_MENU] == 5U);
+    HOLD(FN);  CHECK(s_page == PAGE_SETTINGS);
+    HOLD(BR);  CHECK(s_page == PAGE_MENU);
+    HOLD(BR);  CHECK(s_page == PAGE_HOME);
+
+    /* GRAPHS: the last tile steps the time window */
+    go_home();
+    HOLD(FN); HOLD(FN); CHECK(s_page == PAGE_GRAPHS);
+    uint8_t tw = s_twin_idx;
+    CLICK(BR); HOLD(FN);
+    CHECK(s_page == PAGE_GRAPHS && s_twin_idx == (tw + 1U) % T3_TWIN_COUNT);
+    shot(dir, theme, "KEYS_GRAPHS");
+    s_twin_idx = tw;
+
+    /* A graph: hold pauses, clicks move the cursor, hold goes on */
+    CLICK(FN); HOLD(FN); CHECK(s_page == PAGE_GRAPH_VI && !s_graph_hold);
+    HOLD(FN); CHECK(s_graph_hold);
+    uint16_t cur = s_graph_cursor_col;
+    CLICK(FN); CLICK(FN); CLICK(BR); CHECK(s_graph_cursor_col == cur + 4U);
+    shot(dir, theme, "KEYS_PAUSE");
+    HOLD(FN); CHECK(s_page == PAGE_GRAPH_VI && !s_graph_hold);
+
+    /* SETTINGS > DISPLAY: edit the theme, leave the edit, change the units */
+    go_home();
+    HOLD(FN); CLICK(BR); HOLD(FN); CLICK(FN); HOLD(FN);
+    CHECK(s_page == PAGE_CFG_DISP);
+    HOLD(FN); CHECK(s_nav_edit);
+    shot(dir, theme, "KEYS_EDIT");
+    CLICK(FN); CHECK(s_theme == (theme + 1U) % T3_THEME_COUNT && s_nav_edit);
+    CLICK(BR); CHECK(s_theme == theme && s_nav_edit);
+    HOLD(FN); CHECK(!s_nav_edit && s_page == PAGE_CFG_DISP);
+    CLICK(FN); CLICK(FN); CHECK(s_nav_pos[PAGE_CFG_DISP] == 2U);
+    HOLD(FN); CHECK(s_units == 0U);
+    HOLD(FN); CHECK(s_units == 1U);
+    HOLD(BR); CHECK(s_page == PAGE_SETTINGS);
+    shot(dir, theme, "KEYS_SETTINGS");
+    CLICK(BR); CLICK(BR); CLICK(BR); HOLD(FN); CHECK(s_page == PAGE_DIAG);
+    HOLD(FN); CHECK(s_page == PAGE_SETTINGS);
+
+    /* The remaining pages: HELP and its topics, sound and vibration settings */
+    set_page(PAGE_ABOUT); HOLD(FN); CHECK(s_page == PAGE_HELP);
+    CLICK(FN); HOLD(FN); CHECK(s_page == PAGE_HELP_TOPIC && s_help_topic_idx == 1U);
+    CLICK(FN); CHECK(s_page == PAGE_HELP_TOPIC);
+    HOLD(BR); CHECK(s_page == PAGE_HELP);
+    HOLD(BR); CHECK(s_page == PAGE_ABOUT);
+    set_page(PAGE_GRAPH_MIC); HOLD(FN); CHECK(s_page == PAGE_CFG_MIC);
+    HOLD(BR); CHECK(s_page == PAGE_GRAPH_MIC);
+    set_page(PAGE_SPEC); HOLD(FN); CHECK(s_page == PAGE_CFG_AUD);
+    HOLD(BR); CHECK(s_page == PAGE_SPEC);
+    go_home();
+    HOLD(FN); CLICK(FN); HOLD(FN); CLICK(FN); HOLD(FN); CHECK(s_page == PAGE_CFG_VIB);
+    HOLD(BR); CHECK(s_page == PAGE_VIBMENU);
+
+    /* A hold of Brightness too short for the lock does nothing */
+    go_home();
+    HOLD(BR); CHECK(s_backlight == T3_BRIGHT_DEFAULT && s_page == PAGE_HOME && !s_local_lock);
+
+    /* BRIGHTNESS stops at both ends */
+    set_page(PAGE_CFG_DISP);
+    CLICK(BR); CLICK(BR); CHECK(s_nav_pos[PAGE_CFG_DISP] == 3U);
+    HOLD(FN); CHECK(s_nav_edit);
+    for (int i = 1; i <= 6; i++) { CLICK(BR); CHECK(s_backlight == ((i < 4) ? 50 - 10 * i : 10)); }
+    shot(dir, theme, "KEYS_BRIGHT");
+    for (int i = 1; i <= 11; i++) { CLICK(FN); CHECK(s_backlight == ((i < 9) ? 10 + 10 * i : 100)); }
+    for (int i = 0; i < 5; i++) CLICK(BR);
+    CHECK(s_backlight == 50U);
+    HOLD(FN); CHECK(!s_nav_edit);
+
+    /* SCREEN OFF AFTER: set it to 1 minute with the keys; any press or a popup wakes, and does nothing else */
+    go_home();
+    press(0U, 200000); CHECK(s_backlight == T3_BRIGHT_DEFAULT); /* NEVER */
+    s_nav_pos[PAGE_CFG_DISP] = 0U;
+    set_page(PAGE_CFG_DISP);
+    CLICK(BR); CHECK(s_nav_pos[PAGE_CFG_DISP] == 4U);
+    HOLD(FN); CLICK(FN); CLICK(FN); CLICK(BR); HOLD(FN); CHECK(s_scr_off == 1U);
+    shot(dir, theme, "KEYS_DISP_OFF");
+    go_home();
+    CLICK(FN); press(0U, 58000); CHECK(s_backlight == T3_BRIGHT_DEFAULT && s_page == PAGE_GRAPH_VI);
+    CLICK(FN); press(0U, 58000); CHECK(s_backlight == T3_BRIGHT_DEFAULT && s_page == PAGE_GRAPH_VP);
+    press(0U, 3000);   CHECK(s_backlight == 0U);
+    press(0U, 100000); CHECK(s_backlight == 0U);
+    s_bright = 70U;
+    press(FN, 2500); CHECK(s_backlight == 70U && s_page == PAGE_GRAPH_VP && !s_zdlg.active);
+    s_bright = T3_BRIGHT_DEFAULT;
+    go_home();
+    press(0U, 61000); CHECK(s_backlight == 0U);
+    press(FN | BR, 3200); CHECK(s_uboots == 1 && s_backlight == T3_BRIGHT_DEFAULT); /* both keys always work */
+    s_uboots = 0;
+    press(0U, 61000); CHECK(s_backlight == 0U);
+    press(BR, 2500); CHECK(s_backlight == T3_BRIGHT_DEFAULT && !s_local_lock);
+    press(0U, 61000); CHECK(s_backlight == 0U);
+    s_popup_text = "HELLO"; run_ui(5); CHECK(s_backlight == T3_BRIGHT_DEFAULT);
+    press(0U, 70000); CHECK(s_backlight == T3_BRIGHT_DEFAULT);
+    press(BR, 2500); CHECK(s_popup_text == NULL && s_page == PAGE_HOME && !s_local_lock);
+    CLICK(FN); CHECK(s_page == PAGE_GRAPH_VI);
+    s_scr_off = 0U;
+
+    /* 2 s of Brightness lock and unlock the keys, with a bar from 1 s on */
+    go_home();
+    s_keys = BR; run_ui(90); CHECK(!s_lock_was_vis);
+    run_ui(60);  CHECK(s_lock_was_vis && !s_local_lock);
+    shot(dir, theme, "KEYS_LOCK_HOLD");
+    s_keys = 0U; run_ui(20); CHECK(!s_lock_was_vis && !s_local_lock);
+    press(BR, 5000); CHECK(s_local_lock && !s_lock_was_vis && s_page == PAGE_HOME && s_backlight == T3_BRIGHT_DEFAULT);
+    CLICK(FN); HOLD(FN); CLICK(BR); press(FN, 3500);
+    CHECK(s_local_lock && s_page == PAGE_HOME && s_backlight == T3_BRIGHT_DEFAULT && !s_zdlg.active);
+    s_blocked = 0;
+    press(BR, 2200); CHECK(!s_local_lock && s_blocked == 0);
+    /* In a menu the hold goes back first */
+    set_page(PAGE_SETTINGS); HOLD(BR); CHECK(s_page == PAGE_MENU && !s_local_lock);
+    press(BR, 2200); CHECK(s_page == PAGE_HOME && s_local_lock);
+    press(BR, 2200); CHECK(!s_local_lock);
+
+    /* 2 s of Function on HOME ask to zero the current, and only there */
+    s_zeroed = 0;
+    press(FN, 1800); CHECK(s_page == PAGE_MENU && !s_zdlg.active);
+    press(FN, 2500); CHECK(s_page == PAGE_GRAPHS && !s_zdlg.active);
+    go_home();
+    press(FN, 5000); CHECK(s_page == PAGE_HOME && s_zdlg.active && s_zeroed == 0);
+    press(BR, 2500); CHECK(!s_zdlg.active && s_zeroed == 0 && !s_local_lock);
+    press(FN, 2500); CHECK(s_zdlg.active);
+    press(FN, 1500); CHECK(!s_zdlg.active && s_zeroed == 1 && s_page == PAGE_HOME);
+
+    /* Lock from the host: keys only blink the padlock, 3 s of Function unlock */
+    go_home();
+    s_locked = 1;
+    CLICK(FN); HOLD(BR); CHECK(s_page == PAGE_HOME && s_backlight == T3_BRIGHT_DEFAULT && s_locked);
+    press(FN, 2800); CHECK(s_locked);
+    press(FN, 3200); CHECK(!s_locked && s_page == PAGE_HOME);
+
+    /* Both keys restart into the bootloader after 3 s, not before, also while locked; then nothing else */
+    s_locked = 1;
+    press(FN | BR, 2800); CHECK(s_uboots == 0 && s_page == PAGE_HOME);
+    s_keys = FN; run_ui(5);
+    press(FN | BR, 3200); CHECK(s_uboots == 1 && s_page == PAGE_HOME);
+    s_uboots = 0;
+    s_locked = 0;
+    s_tick_ms = 0U;
+    go_home();
+}
+
+/* BLE page, OTA ARM and the firmware update screen, worked with the two keys */
+static void check_keys_ble(const char *dir, uint8_t theme)
+{
+    s_tick_ms = 10U;
+    go_home();
+    memset(&s_pair, 0, sizeof(s_pair));
+    s_pair_req = T3_BLE_PAIR_REQ_NONE;
+    set_page(PAGE_SETTINGS);
+    CLICK(BR); HOLD(FN); CHECK(s_page == PAGE_CFG_BLE);
+    HOLD(FN); CHECK(s_pair_req == T3_BLE_PAIR_REQ_ON);
+    s_pair = (t3_ble_pair_view_t){ .require = 1U, .count = 1U };
+    shot(dir, theme, "KEYS_BLE");
+    CLICK(FN); HOLD(FN); CHECK(s_pair_req == T3_BLE_PAIR_REQ_WINDOW);
+    CLICK(FN); HOLD(FN); CHECK(s_pair_req == T3_BLE_PAIR_REQ_WINDOW && s_ble_ask == BLE_ASK_FORGET);
+    shot(dir, theme, "KEYS_BLE_FORGET");
+    HOLD(FN); CHECK(s_pair_req == T3_BLE_PAIR_REQ_FORGET);
+    CLICK(FN); HOLD(FN); HOLD(FN); CHECK(s_pair_req == T3_BLE_PAIR_REQ_RADIO_OFF);
+    s_pair_req = T3_BLE_PAIR_REQ_NONE;
+    for (int i = 0; i < 4; i++) { CHECK(t3_ui_diag_key(FN) == 0); run_ui(5); }
+    CHECK(s_pair_req == T3_BLE_PAIR_REQ_NONE);
+    HOLD(BR); CHECK(s_page == PAGE_SETTINGS);
+    memset(&s_pair, 0, sizeof(s_pair));
+
+    /* OTA ARM: on with the key, never with a remote tap */
+    s_nav_pos[PAGE_SETTINGS] = 6U;
+    CHECK(!t3_ui_is_ota_armed(NULL));
+    CHECK(t3_ui_diag_tap(120, 165) == 0); run_ui(5); CHECK(!t3_ui_is_ota_armed(NULL));
+    HOLD(FN); CHECK(t3_ui_is_ota_armed(NULL));
+    HOLD(FN); CHECK(!t3_ui_is_ota_armed(NULL));
+
+    /* Update screen: Function = right button, Brightness = CANCEL */
+    s_ota_reqs = s_ota_last_req = 0;
+    ota_sim(T3_OTA_PH_UPLOAD, 40U, 0U, ""); run_ui(10);
+    CLICK(FN); HOLD(FN); press(FN, 2500); CLICK(BR);
+    CHECK(s_ota_reqs == 0 && s_page == PAGE_SETTINGS && !s_zdlg.active);
+    press(BR, 3000); CHECK(s_ota_reqs == 1 && s_ota_last_req == T3_OTA_REQ_CANCEL && !s_local_lock);
+    s_ota_reqs = 0;
+    ota_sim(T3_OTA_PH_UPLOADED, 100U, 0U, ""); run_ui(10);
+    shot(dir, theme, "KEYS_OTA_UPLOADED");
+    CLICK(FN); CHECK(s_ota_reqs == 1 && s_ota_last_req == T3_OTA_REQ_VERIFY);
+    s_ota_reqs = 0;
+    s_keys = FN; run_ui(20);
+    ev_ota_ready(); run_ui(300); s_keys = 0U; run_ui(10);
+    CHECK(s_ota_reqs == 0); /* INSTALL appeared under the key */
+    shot(dir, theme, "KEYS_OTA_READY");
+    CLICK(FN); HOLD(FN); CHECK(s_ota_reqs == 0);
+    CHECK(t3_ui_diag_key(FN) == 0); run_ui(5); CHECK(s_ota_reqs == 0);
+    press(BR, 700); CHECK(s_ota_reqs == 0);
+    press(FN, 1300); CHECK(s_ota_reqs == 1 && s_ota_last_req == T3_OTA_REQ_INSTALL);
+    s_ota_reqs = 0;
+    s_local_lock = 1U; run_ui(10);
+    shot(dir, theme, "KEYS_OTA_LOCKED");
+    press(FN, 1500); CHECK(s_ota_reqs == 0 && s_local_lock);
+    press(BR, 2300); CHECK(s_ota_reqs == 0 && !s_local_lock);
+    press(FN, 1300); CHECK(s_ota_reqs == 1);
+    s_ota_reqs = 0;
+    press(FN | BR, 3200); CHECK(s_uboots == 1 && s_ota_reqs == 0);
+    s_uboots = 0;
+    /* A key held since before the screen appeared does nothing on it, or on the page after it */
+    ev_ota_gone(); run_ui(10);
+    s_keys = BR; run_ui(10); ev_ota_ready(); run_ui(300);
+    CHECK(s_ota_reqs == 0 && !s_local_lock);
+    ev_ota_gone(); run_ui(100); s_keys = 0U; run_ui(10);
+    CHECK(s_page == PAGE_SETTINGS && !s_local_lock);
+    s_tick_ms = 0U;
+    go_home();
+}
+
+/* ZERO CURRENT? dialog, opened from SETTINGS. The hold that opens it must not confirm it. */
+static void check_zero_dialog(const char *dir, uint8_t theme)
+{
+    s_zeroed  = 0;
+    s_tick_ms = 10U;
+    go_home();
+    set_page(PAGE_SETTINGS);
+    s_nav_pos[PAGE_SETTINGS] = 3U;
+    press(FN, 2500);
+    CHECK(s_zdlg.active && s_zdlg.shown && s_zdlg_fill == 0U && s_zeroed == 0);
+    shot(dir, theme, "ZERO_IDLE");
+    s_keys = FN; run_ui(61);
+    CHECK(s_zdlg.active && s_zdlg_fill > 45U && s_zdlg_fill < 70U && s_zeroed == 0);
+    shot(dir, theme, "ZERO_HOLD");
+    s_keys = 0U; run_ui(20);
+    CHECK(s_zdlg.active && s_zdlg_fill == 0U && s_zeroed == 0);
+    CLICK(BR); CHECK(!s_zdlg.active && s_zeroed == 0 && s_page == PAGE_SETTINGS);
+    HOLD(FN);  CHECK(s_zdlg.active);
+    press(FN, 1500);
+    CHECK(!s_zdlg.active && s_zeroed == 1 && s_page == PAGE_SETTINGS);
+    s_tick_ms = 0U;
+    go_home();
+}
+#else
 /* ZERO CURRENT? dialog, worked with the right key: open, hold, let go early, hold to the end */
 static void check_zero_dialog(const char *dir, uint8_t theme)
 {
@@ -541,6 +867,8 @@ static void check_zero_dialog(const char *dir, uint8_t theme)
     run_ui(20);
     CHECK(s_zeroed == 1 && memcmp(home, s_fb, sizeof(home)) == 0);
 }
+
+#endif /* T3_MODEL_HAS_TOUCH */
 
 /* Top-bar red padlock: steady red + inverted white-on-red blink contrast across all 7 themes */
 static void check_lock_padlock(const char *dir, uint8_t theme)
@@ -620,6 +948,9 @@ static void check_safety_heal(void)
 
     for (size_t pi = 0U; pi < 5U; pi++) {
         set_page(k_pages[pi]);
+#if !T3_MODEL_HAS_TOUCH
+        s_nav_pos[PAGE_SETTINGS] = 2U; /* keep the frame off the margin that is checked */
+#endif
         s_heal_stage = 0;
         s_on_dly = safety_heal_dly_cb;
         run_ui((int)T3_UI_CACHE_SAFETY_TICKS + 2);
@@ -666,6 +997,7 @@ static void check_steady_graphs(const char *dir, uint8_t theme)
     set_page(PAGE_HOME);
 }
 
+#if T3_MODEL_HAS_TOUCH
 /* --- Scripted input: the whole UI task runs on simulated time --- */
 
 typedef struct { uint32_t ms; int x, y; uint32_t keys; } step_t; /* hold this input for ms */
@@ -946,15 +1278,6 @@ static void shot_screen_lock(const char *dir, uint8_t theme)
 
 /* --- Firmware update screen --- */
 
-static void ota_sim(uint8_t phase, uint8_t pct, uint8_t fail, const char *detail)
-{
-    memset(&s_ota_sim, 0, sizeof(s_ota_sim));
-    s_ota_sim.phase = phase; s_ota_sim.pct = pct; s_ota_sim.fail = fail;
-    s_ota_sim.total_b = 648770U; s_ota_sim.done_b = (phase == T3_OTA_PH_UPLOAD) ? 6487U * pct : 648770U;
-    snprintf(s_ota_sim.detail, sizeof(s_ota_sim.detail), "%s", detail);
-}
-static void ev_ota_ready(void) { ota_sim(T3_OTA_PH_READY, 100U, 0U, ""); }
-static void ev_ota_gone(void)  { memset(&s_ota_sim, 0, sizeof(s_ota_sim)); }
 static void ev_ota_upload(void) { ota_sim(T3_OTA_PH_UPLOAD, 1U, 0U, ""); }
 static void ev_ota_keys(void)  { (void)t3_ui_diag_tap(178, 200); (void)t3_ui_diag_key(2U); (void)t3_ui_diag_key(1U); }
 #define OACT 178, 200    /* right button */
@@ -1091,6 +1414,7 @@ static void shot_update_screen(const char *dir, uint8_t theme)
     ev_ota_gone();
     run_ui(20);
 }
+#endif /* T3_MODEL_HAS_TOUCH */
 
 int main(int argc, char **argv)
 {
@@ -1103,9 +1427,11 @@ int main(int argc, char **argv)
     t3_ui_init();
     s_lcd_cfg = &s_fake_lcd;
     s_ui_missing_glyphs = 0U;
+#if T3_MODEL_HAS_TOUCH
     check_input();
     check_screen_lock();
     check_update_screen();
+#endif
     for (uint8_t theme = 0U; theme < T3_THEME_COUNT; theme++) {
         (void)t3_ui_set_theme(theme, 1U);
         for (int p = 0; p < PAGE_COUNT; p++) {
@@ -1157,9 +1483,15 @@ int main(int argc, char **argv)
         check_home(dir, theme);
         check_zero_dialog(dir, theme);
         if (theme == 0U) check_steady_graphs(dir, theme);
+#if !T3_MODEL_HAS_TOUCH
+        check_keys(dir, theme);
+        check_keys_ble(dir, theme);
+#endif
         check_lock_padlock(dir, theme);
+#if T3_MODEL_HAS_TOUCH
         shot_screen_lock(dir, theme);
         shot_update_screen(dir, theme);
+#endif
         check_safety_heal();
         s_popup_rem = 42U;
         s_popup_text = "CONNECT LOAD|THEN TAP";

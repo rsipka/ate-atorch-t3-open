@@ -147,7 +147,7 @@ scripts/build_f1.sh
   - **Single unified build (`0.6.0-scpi`):** `app.bin = 1,031,488 B`, packed slot **`1,089,536 B`** (`0x10a000`, **`86.3%`** of `0x133000`). Read-only `DIAG:*` queries and `PAGE_DIAG` are always available; disruptive `DIAG:*` commands boot locked (`-221`) and unlock at runtime via `SYSTem:DIAGnostic ON` (cleared on boot/`*RST`).
 - **Supported arguments & environment variables (`scripts/build_f1.sh --help`):**
   - Positional: `scripts/build_f1.sh [template] [out_slot]`
-  - `MODEL=T3|XT369P` — meter to build for (default `T3`); see §6b for the XT369P
+  - `MODEL=T3|XT369P|B50` — meter to build for (default `T3`); see §6b for the XT369P and §6e for the B50
   - `PACK=0|1` — set `0` to stop after `app.bin` without slot packing (default `1`)
   - `JOBS=<n>` — parallel make jobs (default `nproc`)
   - `CLEAN=0|1` — run `make clean` before compiling (default `0`)
@@ -287,6 +287,26 @@ python3 -m http.server -d web -b 127.0.0.1 8000
   ```
 - **The result is not read back.** The bootloader erases the old firmware first, then repeats each piece it received, and the page compares that. The scripts in §6c and §7 read the written memory back, so prefer them where they work.
 - If the transfer stops, start the bootloader with both buttons again and repeat it. The page does not write to the bootloader's own area. If that does not help, use §10.1.
+
+---
+
+## 6e. ATORCH / Brihere B50 (Experimental)
+
+The B50 (DC 5.5 mm plugs, 80 V, 6 A) uses the D5P board without touch. It needs its own build: **never flash a T3 or XT369P build or template on it, or the other way round.** Scaling and key pins come from its stock `V2.0.2` firmware; the current direction was checked on a meter. The screens are worked with the two keys, see [USER-GUIDE.md](USER-GUIDE.md) §10. The steps are the same as for the XT369P:
+
+```bash
+dd if=<b50_backup.bin> of=.ref/b50_stock_v202_138000.bin bs=4096 count=312 status=none
+python3 scripts/convert_template_v203.py .ref/b50_stock_v202_138000.bin .ref/b50_oem_slot_template_138000.bin
+python3 scripts/t3_restore_stock.py --backup <b50_backup.bin> --dry-run    # check the way back
+MODEL=B50 scripts/build_f1.sh
+.venv/bin/python scripts/t3_flash_slot.py --slot build/b50-f1-scpi-slot.bin
+```
+
+The stock firmware also runs on the B369, which has another current scale and is not supported. The script tells them apart by the USB name; if it cannot, it stops and asks for `--model B50`.
+
+**Way back to stock:** hold both keys for `3 s` to enter `BR35UBOOT1.00`, then restore your backup (§10.1).
+
+After the first start, check voltage, current and current direction at low power with a trusted meter, and `ATTITUDE` against the real position: the orientation of the accelerometer is not known yet.
 
 ---
 
@@ -474,7 +494,7 @@ python3 scripts/t3_ota_push.py --pack-only --app build/app.bin --out build/t3-f1
 python3 scripts/t3_ota_push.py --host <pi-host> --port 5027 --app build/app.bin --commit
 ```
 
-- Requires either `SYSTem:DIAGnostic ON` (used automatically by `t3_ota_push.py`) or local **`OTA ARM`** tapped on `PAGE_SETTINGS` (`5 min` timeout, cleared on BLE disconnect / `*RST` / `SYST:OTA:ABORt`).
+- Requires **`OTA ARM`** on the meter (`PAGE_SETTINGS`, `5 min` timeout; `t3_ota_push.py` asks for it and waits up to 3 minutes). `SYSTem:DIAGnostic ON` is not enough any more, because any client can send it. It is cleared on BLE disconnect, `*RST` and `SYST:OTA:ABORt`.
 - Staging writes `/ota/stage.bin` inside `0x140000..0x1EFFFF`, verifies `comp_crc32` directly from raw NOR extents, dry-runs the `LZMA1` decompressor, preserves the running unit's `54,048 B` OEM `res` blob into `0x12A000..0x137FFF`, and enters an `AT(.data_code)` SPI0 RAM commit routine (`0` XIP calls) that erases/writes `0x005000..`, programs `app_area_head` (`VM = 0x8000`) last, clears `0x12A000..0x137FFF`, and reboots.
 
 ---

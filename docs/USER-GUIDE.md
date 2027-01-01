@@ -55,9 +55,10 @@ While firmware is sent to the meter over Bluetooth, an update screen covers ever
 | **Failed** | The reason | `RETRY` after a failed check, or `CANCEL` |
 
 - `CANCEL` has to be held for `1 s`. It deletes the uploaded file and turns `OTA ARM` off.
+- An upload can start only within 5 minutes after `SETTINGS` → `OTA ARM` was switched on at the meter.
 - `INSTALL` on the meter does not need `OTA ARM` or a Bluetooth connection.
 - The meter keeps measuring and answering commands while it verifies a file. Only an app that starts the check itself has to wait for its result.
-- The physical buttons do nothing here, except pressing both for the bootloader. The buttons on the screen are off while the meter is locked; a `REMOTE` lock can still be cleared with the `3 s` touch hold.
+- On the T3 and XT369P, the physical buttons do nothing here, except pressing both for the bootloader. The buttons on the screen are off while the meter is locked; a `REMOTE` lock can still be cleared with the `3 s` touch hold.
 
 ### Touch Gestures
 - **Horizontal swipe left / right (`> 40 px`):** Cycle forward / backward through the screen ring.
@@ -299,3 +300,33 @@ Follow these guidelines for clean, accurate current and energy readings:
    - **Conversion times & sub-10 ms burst pacing (`SENSe:AVERage:CTIMe`, `SENSe:SAMPling:RATE`, `SENSe:SAMPling:STATus?`):** Default `1100,1100 µs` at `100 Hz`. For fast `2–5 ms` inrush or droop capture, select `AVG = 1`, `CTIMe = 588,588` (or `<= 588`), and `SENSe:SAMPling:RATE 500` (`2 ms` `usr_timer` pacing with automatic OS-yield protection under heavy load; tapping `INA226 AVG` on `SETTINGS` while `RATE > 100 Hz` shows an advisory). `Ah`/`Wh` integrate using measured microsecond `dt` while `SC7A20`, barometer, and `D+`/`D-` cadences stay unchanged at every rate (`10..500 Hz`).
 
 *(Full Top vs. Bottom, `[HID]`, and EL15 loaded comparison tables: [calibration.md](scpi/calibration.md) §5 and [ac707n-br35-technical-notes.md](hardware/ac707n-br35-technical-notes.md) §6.1. For browser-based live graphing, flash-log backfill, and remote control over WebBLE or `ws_bridge.py`, see [WebBLE & WebSocket `ZGraph` Console](scpi/web-console.md).)*
+
+---
+
+## 10. B50: Two Keys Instead of Touch
+
+The B50 has no touch. The footer shows what a click / a hold (`0.6 s`) of each key does: `FN` is the Function key, `BR` the Brightness key.
+
+![B50 keys: the twelve pages as a loop, FN goes forward and BR back](images/ui/b50_keys_pages.png)
+
+![B50 keys: the way through the menus and settings](images/ui/b50_keys_menus.png)
+
+*(Screens from the host renderer with sample values. `SETTINGS` has a `BLE` item after `DIAG` now, which the picture does not show yet.)*
+
+| Screen | `FN` click | `FN` hold | `BR` click | `BR` hold |
+|---|---|---|---|---|
+| **`HOME`, other pages** | Next page | `HOME`, `RIPPLE`: open `MENU`. Graphs: pause. `ATT`, `BARO`: zero. `ABOUT`: open `HELP`. `MIC`, `SPEC`, `VIB` when off: settings | Previous page | — |
+| **Menus and settings** | Next item | Select, or start editing a value | Previous item | Back |
+| **Editing a value** (amber frame) | `+` | Done | `-` | Done |
+| **Paused graph** | Cursor right | Live again | Cursor left | Live again |
+| **`HELP` topic** | Scroll down | Back | Scroll up | Back |
+
+- **Zero the current:** hold `FN` on `HOME` for `2 s` (the menu opens on the way), or use `SETTINGS` → `ZERO I`. Let go, then hold `FN` again for `1 s`. `BR` cancels.
+- **Lock the keys:** hold `BR` for `2 s`, and again to unlock. A bar shows the progress after `1 s`. In menus the same hold goes back first.
+- **Brightness and screen off time:** `SETTINGS` → `DISPLAY`, the same settings as on the other meters. The key press that wakes the screen does nothing else.
+- **Time window of the graphs:** `GRAPHS` → `TIME`.
+- **Bluetooth pairing:** `SETTINGS` → `BLE`. What takes two taps on the other meters takes two holds of `FN` within 4 seconds here.
+- **Firmware update screen:** press `FN` for `VERIFY`, hold it for `1 s` for `INSTALL`. Hold `BR` for `1 s` for `CANCEL`; it unlocks the keys there, but does not lock them.
+- **Bootloader:** both keys for `3 s`. Shorter presses of both do nothing.
+- **Remote lock:** hold `FN` for `3 s` to unlock.
+- Any key closes a popup.

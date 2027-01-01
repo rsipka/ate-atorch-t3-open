@@ -2150,7 +2150,7 @@ static void ota_sim_delay_ms(void *ctx, uint32_t ms)
 }
 static int ota_scpi_begin(void *ctx, uint32_t tl, uint32_t crc, uint8_t cl) {
     ota_sim_t *s = (ota_sim_t *)ctx;
-    if (!s->diag_unlocked && !s->ota_armed) return -221;
+    if (!s->ota_armed) return -221; /* as in ops_ota_begin(): SYST:DIAG ON is not enough */
     return t3_ota_begin(&s->ota, tl, crc, cl);
 }
 static int ota_scpi_data(void *ctx, uint32_t off, const char *b64, size_t bl) {
@@ -2178,7 +2178,7 @@ static int ota_scpi_abort(void *ctx) {
 }
 static int ota_scpi_status(void *ctx, char *buf, size_t cap) {
     ota_sim_t *s = (ota_sim_t *)ctx;
-    return t3_ota_status(&s->ota, (s->diag_unlocked || s->ota_armed) ? 1U : 0U, buf, cap);
+    return t3_ota_status(&s->ota, s->ota_armed, buf, cap);
 }
 static int ota_scpi_diag_set(void *ctx, uint8_t u, uint8_t src) {
     (void)src; ((ota_sim_t *)ctx)->diag_unlocked = u ? 1U : 0U; return 0;
@@ -7367,7 +7367,6 @@ int main(int argc, char **argv)
                 want.home  = T3_HOME_COUNT;
                 t3_ui_cfg_encode(&want, rec);
                 assert(t3_ui_cfg_decode(rec, &c) == -1);
-
                 want.home    = T3_HOME_HERO;
                 want.scr_off = T3_SCR_OFF_COUNT;
                 t3_ui_cfg_encode(&want, rec);
@@ -7382,7 +7381,8 @@ int main(int argc, char **argv)
                 assert(rec[5] == T3_THEME_DARK && rec[6] < 16U); /* defaults: readable by older firmware */
 
                 /* Unknown record version and unused bits */
-                want.home = T3_HOME_BIG;
+                want.home    = T3_HOME_BIG;
+                want.scr_off = 0U;
                 t3_ui_cfg_encode(&want, rec);
                 assert(t3_ui_cfg_decode(rec, &c) == 0);
                 rec[4]++;
@@ -8300,7 +8300,7 @@ int main(int argc, char **argv)
         cap_clear(&ocap);
         t3_scpi_chan_init(&och, 0, cap_write, &ocap);
 
-        /* 1. DIAG_LOCKED,25 when both DIAG OFF and ota_armed == 0 */
+        /* 1. DIAG_LOCKED,25 when ota_armed == 0 */
         send_and_expect(&och, &ocap, "SYST:OTA:BEG 1024,0x12345678\n", "");
         send_and_expect(&och, &ocap, "SYST:ERR?\n", "-200,\"Execution error\"\n");
         g_pass++;
@@ -8360,10 +8360,14 @@ int main(int argc, char **argv)
         assert(s_osim.ota.state == T3_OTA_IDLE && s_osim.ota_armed == 0U);
         g_pass++;
 
-        /* 4. Full stream via SYST:DIAG ON + out-of-order DATA recovery + VERify? + COMMit */
+        /* 4. Full stream + out-of-order DATA recovery + VERify? + COMMit. SYST:DIAG ON alone is refused. */
         send_and_expect(&och, &ocap, "SYST:DIAG ON\n", "");
         snprintf(cmd, sizeof(cmd), "SYST:OTA:BEG %lu,0x%08lX,1\n",
                  (unsigned long)total_len, (unsigned long)file_crc);
+        send_and_expect(&och, &ocap, cmd, "");
+        send_and_expect(&och, &ocap, "SYST:ERR?\n", "-200,\"Execution error\"\n");
+        assert(s_osim.ota.state == T3_OTA_IDLE);
+        s_osim.ota_armed = 1U;
         send_and_expect(&och, &ocap, cmd, "");
         send_and_expect(&och, &ocap, "SYST:ERR?\n", "0,\"No error\"\n");
 

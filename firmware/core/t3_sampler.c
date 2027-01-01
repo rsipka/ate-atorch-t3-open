@@ -4473,9 +4473,8 @@ static void ota_verify_start(void)
 static int ops_ota_begin(void *ctx, uint32_t total_len, uint32_t file_crc32, uint8_t clear_logs)
 {
     (void)ctx;
-    if (!t3_sampler_diag_is_unlocked() && !t3_ui_is_ota_armed(NULL)) {
-        return -221;
-    }
+    /* Only OTA ARM on the meter: SYST:DIAG ON can be sent by anyone in range */
+    if (!t3_ui_is_ota_armed(NULL)) return -221;
     if (s_ota_vfy_run) return -200;
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();
@@ -4559,7 +4558,7 @@ static int ops_ota_abort(void *ctx)
 static int ops_ota_status(void *ctx, char *buf, size_t cap)
 {
     (void)ctx;
-    uint8_t armed = (t3_sampler_diag_is_unlocked() || t3_ui_is_ota_armed(NULL)) ? 1U : 0U;
+    uint8_t armed = t3_ui_is_ota_armed(NULL);
     if (s_ota_vfy_run) return t3_ota_status(&s_ota, armed, buf, cap);
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();

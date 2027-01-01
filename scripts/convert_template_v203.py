@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Convert a stock V2.0.3 OEM slot template (T3 or XT369P) to the V2.0.4 flash layout.
+"""Convert a stock V2.0.3 OEM slot template (T3, XT369P or B50) to the V2.0.4 flash layout.
 
 SPDX-License-Identifier: AGPL-3.0-or-later
 Copyright (c) 2026 - André M Maree / KSS Technologies (Pty) Ltd.
 
-Stock V2.0.3 declares VM at 0x133000 (T3) or 0x136000 (XT369P), each seen on one unit; T3 V2.0.4
-and this firmware use 0x138000. This writes a NEW template with the V2.0.4 VM/PRCT entries. app.bin and the OEM
+Stock V2.0.3 declares VM at 0x133000 (T3) or 0x136000 (XT369P), and B50 V2.0.2 at 0x103000, each seen
+on one unit; T3 V2.0.4 and this firmware use 0x138000. This writes a NEW template with the V2.0.4 VM/PRCT entries. app.bin and the OEM
 resources stay byte-identical; everything after them (including old VM records) becomes blank.
 
 The output is only for packing slots. Restore stock firmware from your full backup instead.
@@ -34,7 +34,8 @@ from t3_uboot_common import APP_SLOT_MAX_SIZE, APP_SLOT_OFFSET, sha256_file  # n
 
 REF_DIR = SCRIPT_DIR.parent / ".ref"
 TEMPLATE_SIZE = APP_SLOT_OFFSET + APP_SLOT_MAX_SIZE  # 0x138000
-V203_VM_LAYOUTS = ((0x00133000, 0x000BF000), (0x00136000, 0x000BC000))  # T3, XT369P (address, size)
+# (address, size): T3, XT369P, B50 V2.0.2
+V203_VM_LAYOUTS = ((0x00133000, 0x000BF000), (0x00136000, 0x000BC000), (0x00103000, 0x000EF000))
 OTA_RES_MAX_SIZE = 0xE000  # T3_OTA_RES_MAX_SIZE in firmware/core/t3_ota.h
 BLANK = b"\xff" * 32
 

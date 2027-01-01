@@ -26,7 +26,7 @@ _SCRIPT_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-from t3_model import MODELS, detect_app_model, detect_slot_model, detect_usb_model, installed_app, may_be_d5p
+from t3_model import MODELS, detect_app_model, detect_slot_model, detect_usb_model, installed_app, shared_stock_with
 from t3_restore_stock import validate_key_mac_8b
 from t3_uboot_common import (
     APP_SLOT_MAX_SIZE,
@@ -68,7 +68,7 @@ def read_app_product() -> str:
     return ""
 
 
-def model_problem(target: str, installed: str | None, d5p_possible: bool,
+def model_problem(target: str, installed: str | None, shared_with: str | None,
                   usb_model: str | None, confirmed: str | None) -> str | None:
     """Say why a slot for the target model must not be written, or return None if it may be.
 
@@ -82,10 +82,10 @@ def model_problem(target: str, installed: str | None, d5p_possible: bool,
     if installed is None:
         return (f"the installed firmware is not recognised. If the name printed on the meter is {target}, "
                 f"run this again with --model {target}.")
-    if d5p_possible and usb_model != target:
-        return ("this stock firmware runs on both the XT369P and the unsupported D5P, and the USB name of the "
-                "meter could not be read. If the name printed on the meter is XT369P, run this again with "
-                "--model XT369P. Never do this on a D5P.")
+    if shared_with and usb_model != target:
+        return (f"this stock firmware runs on both the {target} and the unsupported {shared_with}, and the USB name "
+                f"of the meter could not be read. If the name printed on the meter is {target}, run this again with "
+                f"--model {target}. Never do this on a {shared_with}.")
     return None
 
 
@@ -185,7 +185,7 @@ def main() -> int:
             reset_uboot_device(base_cmd, tag="t3_flash")
             return 8
         installed = installed_app(old_path.read_bytes())
-        problem = model_problem(target, detect_app_model(installed), may_be_d5p(installed), usb_model, args.model)
+        problem = model_problem(target, detect_app_model(installed), shared_stock_with(installed), usb_model, args.model)
         if problem:
             return refuse(base_cmd, problem)
         print(f"[t3_flash] Meter model: {target}")

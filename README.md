@@ -6,7 +6,7 @@
 [![Transport: BLE NUS + TCP VISA](https://img.shields.io/badge/Transport-BLE%20NUS%20%2B%20TCP%20VISA-orange.svg)](docs/scpi/pi-gateway.md)
 [![MCU: JieLi AC707N / BR35](https://img.shields.io/badge/MCU-JieLi%20AC707N%20(BR35)-informational.svg)](docs/hardware/ac707n-br35-technical-notes.md)
 
-Open-source, modular, zero-LVGL firmware for the **ATORCH T3 USB-C power meter** (tested on stock `V2.0.4`, JieLi AC707N / BR35 + TI `INA226` + `SC7A20` + `ENS220`/`BMP280` + `CST816D` touch + `ST7789V` 240×240 IPS LCD). An experimental separate build supports the **ATORCH XT369P** ([docs/INSTALL.md](docs/INSTALL.md) §6b).
+Open-source, modular, zero-LVGL firmware for the **ATORCH T3 USB-C power meter** (tested on stock `V2.0.4`, JieLi AC707N / BR35 + TI `INA226` + `SC7A20` + `ENS220`/`BMP280` + `CST816D` touch + `ST7789V` 240×240 IPS LCD). An experimental separate build supports the **ATORCH XT369P** ([docs/INSTALL.md](docs/INSTALL.md) §6b), and one for the **B50** has only had a first test on a meter (§6e).
 
 Turns an inexpensive USB-C power meter into a **bench-grade, SCPI-99 / IEEE 488.2 programmable instrument** over **Bluetooth Low Energy (Nordic UART Service, 517-byte MTU)** and **LAN raw TCP VISA (`TCPIP::<host>::5026::SOCKET`)** — compatible with **PyVISA**, **LabVIEW**, **MATLAB**, and automated test equipment (**ATE**) pipelines.
 

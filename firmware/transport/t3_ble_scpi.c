@@ -163,6 +163,7 @@ extern void bt_rcsp_custom_att_write_callback(void *hdl, uint16_t con_handle, ui
 
 #define T3_HCI_EVENT_PACKET       0x04U
 #define T3_SM_JUST_WORKS_REQUEST  0xD0U
+#define T3_ATT_ERR_WRITE_NOT_PERMITTED 0x03
 #define T3_ATT_ERR_AUTHENTICATION 0x05 /* makes the client's system start encryption or pairing */
 #define T3_ATT_NUS_FIRST          0x0060U
 
@@ -188,10 +189,10 @@ static void t3_ble_sm_handler(uint8_t packet_type, uint16_t channel, uint8_t *pa
 static int t3_ble_att_write_gate(void *hdl, uint16_t con_handle, uint16_t att_handle, uint16_t mode,
                                  uint16_t offset, uint8_t *buffer, uint16_t size)
 {
-    /* Until the setting is loaded, only the SCPI service is open; scpi_task checks its data again */
-    if (!t3_sampler_ble_pair_allowed() || (!t3_sampler_ble_pair_ready() && att_handle < T3_ATT_NUS_FIRST)) {
-        return T3_ATT_ERR_AUTHENTICATION;
-    }
+    /* scpi_task checks the data again: the setting may not be loaded yet */
+    if (!t3_sampler_ble_pair_allowed()) return T3_ATT_ERR_AUTHENTICATION;
+    /* The vendor services below ours include another way to update the firmware, without OTA ARM */
+    if (att_handle < T3_ATT_NUS_FIRST) return T3_ATT_ERR_WRITE_NOT_PERMITTED;
     if (s_att_write_orig) {
         return s_att_write_orig(hdl, con_handle, att_handle, mode, offset, buffer, size);
     }

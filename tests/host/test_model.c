@@ -1,5 +1,5 @@
 /*
- * Host test for the XT369P model values (built with -DT3_MODEL_XT369P=1)
+ * Host test for the values of the other meters (built with -DT3_MODEL_XT369P=1 or -DT3_MODEL_B50=1)
  * SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (c) 2026 - André M Maree / KSS Technologies (Pty) Ltd.
  */
@@ -11,6 +11,22 @@
 #include "t3_meas.h"
 #include "t3_time.h"
 #include "t3_sampler.h"
+
+#ifdef T3_MODEL_B50
+#define WANT_NAME   "B50"
+#define WANT_I_UA   16934000 /* full scale */
+#define WANT_I_TXT  "16.9"
+#define WANT_P_TXT  "144"
+#define WANT_DB_UA  1000U
+#define WANT_REV    0U
+#else
+#define WANT_NAME   "XT369P"
+#define WANT_I_UA   54680000
+#define WANT_I_TXT  "54.6"
+#define WANT_P_TXT  "466"
+#define WANT_DB_UA  2000U
+#define WANT_REV    1U
+#endif
 
 static int32_t derive_mw(const int32_t *raw, uint8_t mask, bool *valid, void *ctx)
 {
@@ -67,11 +83,11 @@ int main(void)
 {
     const float v_uv = T3_MODEL_VBUS_LSB_V * 1e6f, i_ua = T3_MODEL_IBUS_LSB_A * 1e6f;
 
-    /* Full scale: ~85.3 V and ~54.7 A, inside the int32 micro-unit range */
+    /* Full scale: ~85.3 V, inside the int32 micro-unit range */
     int32_t v = t3_meas_apply_vbus_uv(32767U, v_uv, 0);
     int32_t i = t3_meas_apply_ibus_ua((int32_t)(32767.0f * i_ua), 0, 0U);
     assert(v > 85300000 && v < 85360000);
-    assert(i > 54650000 && i < 54710000);
+    assert(i > WANT_I_UA - 30000 && i < WANT_I_UA + 30000);
 
     test_graph_range(v, i);
     test_graph_range(v, -i);
@@ -80,13 +96,13 @@ int main(void)
     /* Values above the T3's range still fit the 6-character HOME fields */
     char s[7];
     t3_fmt_val6(v, s, sizeof(s));                          assert(strncmp(s, "85.3", 4) == 0);
-    t3_fmt_val6(i, s, sizeof(s));                          assert(strncmp(s, "54.6", 4) == 0);
-    t3_fmt_val6(((int64_t)v * i) / 1000000, s, sizeof(s)); assert(strncmp(s, "466", 3) == 0);
+    t3_fmt_val6(i, s, sizeof(s));                          assert(strncmp(s, WANT_I_TXT, 4) == 0);
+    t3_fmt_val6(((int64_t)v * i) / 1000000, s, sizeof(s)); assert(strncmp(s, WANT_P_TXT, 3) == 0);
 
-    /* The current is reversed whatever the barometer type; the manual setting still overrides it */
+    /* The current direction does not depend on the barometer type; the manual setting still overrides it */
     for (uint8_t board = T3_BOARD_UNKNOWN; board <= T3_BOARD_ENS220; board++) {
-        assert(t3_meas_i_reverse_auto(board) == 1U);
-        assert(t3_meas_i_reverse_eff(T3_I_REV_AUTO, t3_meas_i_reverse_auto(board)) == 1U);
+        assert(t3_meas_i_reverse_auto(board) == WANT_REV);
+        assert(t3_meas_i_reverse_eff(T3_I_REV_AUTO, t3_meas_i_reverse_auto(board)) == WANT_REV);
         assert(t3_meas_i_reverse_eff(T3_I_REV_OFF, t3_meas_i_reverse_auto(board)) == 0U);
         assert(t3_meas_i_reverse_eff(T3_I_REV_ON, t3_meas_i_reverse_auto(board)) == 1U);
     }
@@ -102,9 +118,9 @@ int main(void)
 
     t3_curr_db_t db;
     t3_curr_db_init(&db);
-    assert(db.deadband_ua == 2000U);
+    assert(db.deadband_ua == WANT_DB_UA);
 
-    assert(strcmp(T3_MODEL_NAME, "XT369P") == 0 && T3_MODEL_HAS_USB_DATA == 0);
-    puts("XT369P model values: PASS");
+    assert(strcmp(T3_MODEL_NAME, WANT_NAME) == 0 && T3_MODEL_HAS_USB_DATA == 0);
+    puts(WANT_NAME " model values: PASS");
     return 0;
 }

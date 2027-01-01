@@ -265,6 +265,21 @@ class TestModelCheck(unittest.TestCase):
             self.assertEqual(self._flash(self.XT_NEW, self.XT_STOCK), self.REFUSED)
         self.assertIn("NOT FLASHED: nothing was written", err.getvalue().splitlines()[-1])
 
+    B50_NEW, B50_STOCK, B50_USB = b"ATORCH,B50,%s,%s", b"\x00B50_BLE\x00\x00B369_BLE\x00", "ATORCH B50 V2.0.2"
+
+    def test_b50(self) -> None:
+        self.assertEqual(self._flash(self.B50_NEW, self.B50_STOCK, product=self.B50_USB), self.FLASHED)
+        self.assertEqual(self._flash(self.B50_NEW, self.B50_NEW), self.FLASHED)
+        # The same stock firmware runs on the B369, which has another current scale
+        self.assertEqual(self._flash(self.B50_NEW, self.B50_STOCK), self.REFUSED)
+        self.assertEqual(self._flash(self.B50_NEW, self.B50_STOCK, "--model", "B50"), self.FLASHED)
+        self.assertEqual(self._flash(self.B50_NEW, self.B50_STOCK, product="ATORCH B369 V2.0.2"), (7, []))
+        for other_new, other_stock, name in ((self.T3_NEW, self.T3_STOCK, "T3"), (self.XT_NEW, self.XT_STOCK, "XT369P")):
+            for installed in (self.B50_NEW, self.B50_STOCK):
+                self.assertEqual(self._flash(other_new, installed, "--model", name), self.REFUSED)
+            for installed in (other_new, other_stock):
+                self.assertEqual(self._flash(self.B50_NEW, installed, "--model", "B50"), self.REFUSED)
+
     def test_d5p_is_refused(self) -> None:
         for extra in ((), ("--model", "XT369P")):
             self.assertEqual(self._flash(self.XT_NEW, self.XT_STOCK, *extra, product="ATORCH D5P V2.0.3"), (7, []))
@@ -293,7 +308,8 @@ class TestModelCheck(unittest.TestCase):
 
     def test_usb_names(self) -> None:
         for product, model in (("ATORCH T3 V2.0.4", "T3"), (self.XT_USB, "XT369P"), ("ATORCH D5P V2.0.3", "D5P"),
-                               ("ATORCH D5P_369P V1.0.1", None), ("", None)):
+                               ("ATORCH D5P_369P V1.0.1", None), (self.B50_USB, "B50"),
+                               ("ATORCH B369 V2.0.2", "B369"), ("ATORCH B50_369 V1.0.0", None), ("", None)):
             self.assertEqual(t3_model.detect_usb_model(product), model)
 
     def test_pack_check(self) -> None:
@@ -731,7 +747,7 @@ class TestConvertTemplateV203(unittest.TestCase):
         return img
 
     def test_good_template_converted(self) -> None:
-        for vm in (0x133000, 0x136000):  # T3, XT369P
+        for vm in (0x133000, 0x136000, 0x103000):  # T3, XT369P, B50
             with self.subTest(vm=hex(vm)):
                 self._check_converted(vm)
 
