@@ -1489,6 +1489,26 @@ static void draw_graph_top_bar(const char *title, const char *live_badge,
     }
 }
 
+/* Smallest range of the V, I and P graphs, so that the noise of a steady reading stays a thin line.
+ * The power noise grows with both V and I. Kept while the graph is paused. */
+#define GRAPH_MIN_SPAN_MV 100
+#define GRAPH_MIN_SPAN_MA 50
+#define GRAPH_MIN_SPAN_MW 100
+
+static int32_t graph_min_span(uint8_t ch, const t3_meas_snapshot_t *snap)
+{
+    static int32_t s_p_span = GRAPH_MIN_SPAN_MW;
+    if (ch == 0U) return GRAPH_MIN_SPAN_MV;
+    if (ch == 1U) return GRAPH_MIN_SPAN_MA;
+    if (!s_graph_hold) {
+        const int32_t v_mv = snap->vbus_uv / 1000;
+        const int32_t i_ma = ((snap->ibus_ua < 0) ? -snap->ibus_ua : snap->ibus_ua) / 1000;
+        s_p_span = v_mv * GRAPH_MIN_SPAN_MA / 1000 + i_ma * GRAPH_MIN_SPAN_MV / 1000;
+        if (s_p_span < GRAPH_MIN_SPAN_MW) s_p_span = GRAPH_MIN_SPAN_MW;
+    }
+    return s_p_span;
+}
+
 /* Shared 2-trace Power Graph renderer: mode 0=V+I, 1=V+P, 2=I+P */
 static __attribute__((noinline)) void render_graph_pair(
     int mode, const t3_meas_snapshot_t *snap, const t3_ble_link_info_t *ble)
@@ -1528,10 +1548,12 @@ static __attribute__((noinline)) void render_graph_pair(
 
     int32_t lo1 = 0, hi1 = 100, lo2 = 0, hi2 = 100;
     if (c->u8WinValidMask & 0x01U) {
-        vGraphComputeRange(graphSCALE_PAD_AUTO, c->ai32WinMin[0], c->ai32WinMax[0], 10, &lo1, &hi1);
+        vGraphComputeRange(graphSCALE_PAD_AUTO, c->ai32WinMin[0], c->ai32WinMax[0],
+                           graph_min_span(ch_list[0], snap), &lo1, &hi1);
     }
     if (c->u8WinValidMask & 0x02U) {
-        vGraphComputeRange(graphSCALE_PAD_AUTO, c->ai32WinMin[1], c->ai32WinMax[1], 10, &lo2, &hi2);
+        vGraphComputeRange(graphSCALE_PAD_AUTO, c->ai32WinMin[1], c->ai32WinMax[1],
+                           graph_min_span(ch_list[1], snap), &lo2, &hi2);
     }
 
     char cur[10], mn[10], av[10], mx[10];
