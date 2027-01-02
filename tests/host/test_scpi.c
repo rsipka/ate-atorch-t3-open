@@ -1990,6 +1990,9 @@ typedef struct {
     uint8_t  diag_unlocked;
     uint8_t  ota_armed;
     t3_ota_grant_t grant;
+    t3_rx_ring_t   ring;
+    uint8_t        ring_buf[64];
+    uint8_t        drop_in_diag; /* disconnect while SYST:DIAG ON is handled */
     uint32_t wdt_pets;
     uint32_t reboots;
     uint32_t paints;
@@ -2149,10 +2152,32 @@ static void ota_sim_delay_ms(void *ctx, uint32_t ms)
     assert(ota_sim_storage_is_protected()); /* what SCPI could try while a verify or install runs */
     if (s_ota_cancel_in && --s_ota_cancel_in == 0U) s_osim.ota.cancel = 1U;
 }
+static void ota_sim_new_conn(ota_sim_t *s) {
+    uint8_t b;
+    t3_rx_ring_mark_reset(&s->ring);
+    assert(t3_rx_ring_pop(&s->ring, &b) == T3_RX_POP_RESET);
+}
+/* As scpi_task(). The disconnect comes with cut bytes of msg popped, but the last one not yet handled; msg2 is
+ * what the next connection sends. cut = 0: no disconnect here. */
+static void ota_sim_rx(ota_sim_t *s, t3_scpi_chan_t *ch, const char *msg, size_t cut, const char *msg2) {
+    uint8_t b;
+    t3_rx_pop_t ev;
+    size_t n = 0U;
+    assert(t3_rx_ring_push(&s->ring, (const uint8_t *)msg, strlen(msg)) == strlen(msg));
+    while ((ev = t3_rx_ring_pop(&s->ring, &b)) != T3_RX_POP_EMPTY) {
+        if (ev == T3_RX_POP_RESET) { t3_scpi_chan_reset_rx(ch); continue; }
+        assert(ev == T3_RX_POP_BYTE);
+        if (++n == cut) {
+            t3_rx_ring_mark_reset(&s->ring);
+            assert(t3_rx_ring_push(&s->ring, (const uint8_t *)msg2, strlen(msg2)) == strlen(msg2));
+        }
+        t3_scpi_chan_feed(ch, &b, 1U);
+    }
+}
 /* As in t3_sampler.c */
 static uint8_t ota_scpi_ok(ota_sim_t *s, uint8_t begin) {
-    uint32_t conn = s->grant.conn;
-    return t3_ota_grant_check(&s->grant, conn, t3_ota_grant_now(&s->grant, conn, s->ota_armed, s->diag_unlocked), begin);
+    uint8_t now = t3_ota_grant_now(&s->grant, t3_rx_ring_cmd_conn(&s->ring), s->ota_armed, s->diag_unlocked);
+    return t3_ota_grant_check(&s->grant, t3_rx_ring_cmd_conn(&s->ring), t3_rx_ring_live_conn(&s->ring), now, begin);
 }
 static int ota_scpi_begin(void *ctx, uint32_t tl, uint32_t crc, uint8_t cl) {
     ota_sim_t *s = (ota_sim_t *)ctx;
@@ -2189,13 +2214,14 @@ static int ota_scpi_abort(void *ctx) {
 }
 static int ota_scpi_status(void *ctx, char *buf, size_t cap) {
     ota_sim_t *s = (ota_sim_t *)ctx;
-    return t3_ota_status(&s->ota, t3_ota_grant_now(&s->grant, s->grant.conn, s->ota_armed, s->diag_unlocked), buf, cap);
+    return t3_ota_status(&s->ota, t3_ota_grant_now(&s->grant, t3_rx_ring_cmd_conn(&s->ring), s->ota_armed, s->diag_unlocked), buf, cap);
 }
 static int ota_scpi_diag_set(void *ctx, uint8_t u, uint8_t src) {
     ota_sim_t *s = (ota_sim_t *)ctx;
     (void)src;
     s->diag_unlocked = u ? 1U : 0U;
-    t3_ota_grant_diag(&s->grant, u);
+    if (s->drop_in_diag) { s->drop_in_diag = 0U; t3_rx_ring_mark_reset(&s->ring); }
+    t3_ota_grant_diag(&s->grant, t3_rx_ring_cmd_conn(&s->ring), u);
     return 0;
 }
 static int ota_scpi_diag_get(void *ctx, uint8_t *u) {
@@ -8397,6 +8423,7 @@ int main(int argc, char **argv)
         cap_clear(&ocap);
         t3_scpi_chan_init(&och, 0, cap_write, &ocap);
 
+        assert(t3_rx_ring_init(&s_osim.ring, s_osim.ring_buf, sizeof(s_osim.ring_buf)) == 0);
         /* 1. DIAG_LOCKED,25 when locked and ota_armed == 0 */
         send_and_expect(&och, &ocap, "SYST:OTA:BEG 1024,0x12345678\n", "");
         send_and_expect(&och, &ocap, "SYST:ERR?\n", "-200,\"Execution error\"\n");
@@ -8484,7 +8511,7 @@ int main(int argc, char **argv)
                 /* Diagnostics stay on after a disconnect, but the next connection has to send SYST:DIAG ON itself:
                  * neither going on, nor installing, nor a new update */
                 snprintf(cmd, sizeof(cmd), "SYST:OTA:DATA %lu,\"%s\"\n", (unsigned long)off, b64);
-                t3_ota_grant_disconnect(&s_osim.grant);
+                ota_sim_new_conn(&s_osim);
                 send_and_expect(&och, &ocap, "*CLS\n", "");
                 send_and_expect(&och, &ocap, "SYST:DIAG?\n", "1\n");
                 send_and_expect(&och, &ocap, cmd, "");
@@ -8513,7 +8540,7 @@ int main(int argc, char **argv)
                 ch_sz = (total_len - off > T3_OTA_MAX_CHUNK_B) ? T3_OTA_MAX_CHUNK_B : (total_len - off);
                 ota_test_b64_enc(t3o1 + off, ch_sz, b64);
                 snprintf(cmd, sizeof(cmd), "SYST:OTA:DATA %lu,\"%s\"\n", (unsigned long)off, b64);
-                t3_ota_grant_disconnect(&s_osim.grant);
+                ota_sim_new_conn(&s_osim);
                 send_and_expect(&och, &ocap, "*CLS\n", "");
                 send_and_expect(&och, &ocap, cmd, "");
                 send_and_expect(&och, &ocap, "SYST:ERR?\n", "-221,\"Settings conflict\"\n");
@@ -8600,14 +8627,39 @@ int main(int argc, char **argv)
         snprintf(cmd, sizeof(cmd), "SYST:OTA:BEG %lu,0x%08lX\n", (unsigned long)total_len, (unsigned long)file_crc);
         send_and_expect(&och, &ocap, cmd, "");
         send_and_expect(&och, &ocap, "SYST:ERR?\n", "-200,\"Execution error\"\n");
-        t3_ota_grant_disconnect(&s_osim.grant);
+        ota_sim_new_conn(&s_osim);
         send_and_expect(&och, &ocap, "SYST:OTA:COMM\n", "");
         send_and_expect(&och, &ocap, "SYST:ERR?\n", "-221,\"Settings conflict\"\n");
         assert(s_osim.paints == 0U && s_osim.reboots == 0U && s_osim.ota.state == T3_OTA_VERIFIED);
         /* Disconnected while the permission was being checked: refused, and not passed on */
-        uint32_t conn = s_osim.grant.conn;
-        t3_ota_grant_disconnect(&s_osim.grant);
-        assert(!t3_ota_grant_check(&s_osim.grant, conn, 1U, 0U) && !ota_scpi_ok(&s_osim, 0U));
+        s_osim.ota_armed = 1U;
+        t3_rx_ring_mark_reset(&s_osim.ring);
+        assert(!ota_scpi_ok(&s_osim, 0U) && !ota_scpi_ok(&s_osim, 1U));
+        s_osim.ota_armed = 0U;
+        uint8_t rb;
+        assert(t3_rx_ring_pop(&s_osim.ring, &rb) == T3_RX_POP_RESET && !ota_scpi_ok(&s_osim, 0U));
+
+        /* The same while SYST:DIAG ON is on its way: before its last byte is handled, and inside the handler.
+         * It switches diagnostics on, but the next connection still can't install or start an update. */
+        static const char diag_on[] = "SYST:DIAG ON\n";
+        for (int i = 0; i < 2; i++) {
+            s_osim.diag_unlocked = 0U;
+            s_osim.drop_in_diag  = (uint8_t)i;
+            send_and_expect(&och, &ocap, "*CLS\n", "");
+            ota_sim_rx(&s_osim, &och, diag_on, i ? 0U : sizeof(diag_on) - 1U, "SYST:OTA:COMM\n");
+            if (i) ota_sim_rx(&s_osim, &och, "SYST:OTA:COMM\n", 0U, NULL);
+            assert(s_osim.diag_unlocked == 1U && s_osim.paints == 0U);
+            send_and_expect(&och, &ocap, "SYST:ERR?\n", "-221,\"Settings conflict\"\n");
+            ota_sim_rx(&s_osim, &och, "SYST:OTA:BEG 1024,0x12345678\n", 0U, NULL);
+            send_and_expect(&och, &ocap, "SYST:ERR?\n", "-200,\"Execution error\"\n");
+            assert(s_osim.ota.state == T3_OTA_VERIFIED);
+            /* Its own SYST:DIAG ON works */
+            ota_sim_rx(&s_osim, &och, diag_on, 0U, NULL);
+            assert(ota_scpi_ok(&s_osim, 1U));
+            ota_sim_new_conn(&s_osim);
+            assert(!ota_scpi_ok(&s_osim, 0U) && !ota_scpi_ok(&s_osim, 1U));
+        }
+        s_osim.diag_unlocked = 0U;
         /* New permission, then it runs out on the same connection */
         s_osim.ota_armed = 1U;
         assert(ota_scpi_ok(&s_osim, 0U));

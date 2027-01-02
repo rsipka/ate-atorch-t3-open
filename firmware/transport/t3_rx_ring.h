@@ -80,6 +80,12 @@ void t3_rx_ring_mark_reset(t3_rx_ring_t *r);
  */
 t3_rx_pop_t t3_rx_ring_pop(t3_rx_ring_t *r, uint8_t *out_byte);
 
+/* Every connect and disconnect (mark_reset) starts a new number. cmd_conn (consumer): number the popped bytes
+ * belong to, unchanged until the next T3_RX_POP_RESET. live_conn: number now. They differ while a command runs
+ * whose connection has ended. */
+static inline uint32_t t3_rx_ring_cmd_conn(const t3_rx_ring_t *r)  { return r->reset_ack; }
+static inline uint32_t t3_rx_ring_live_conn(const t3_rx_ring_t *r) { return r->reset_seq; }
+
 #ifdef __cplusplus
 }
 #endif

@@ -192,20 +192,19 @@ typedef struct {
 void t3_ota_init(t3_ota_t *ota, t3_fs_engine_t *fs, const t3_ota_ops_t *ops, void *ops_ctx);
 /* Permission for a remote update (SYST:DIAG ON or OTA ARM). It lasts for the Bluetooth connection that started
  * the update, also when OTA ARM runs out meanwhile. After a disconnect, a new permission is needed to go on.
- * INSTALL on the meter doesn't ask. All zero = no permission. */
+ * INSTALL on the meter doesn't ask. All zero = no permission.
+ * cmd = connection whose bytes made up the command (t3_rx_ring_cmd_conn), live = the present one. A command can
+ * still be running when its connection ends: what it allows is then worth nothing to the next one. */
 typedef struct {
-    volatile uint32_t conn;    /* counts disconnects */
-    uint32_t          granted; /* conn + 1 of the connection with permission */
-    uint32_t          diag;    /* conn + 1 of the connection that sent SYST:DIAG ON */
+    uint32_t granted; /* cmd + 1 of the connection with permission */
+    uint32_t diag;    /* cmd + 1 of the connection that sent SYST:DIAG ON */
 } t3_ota_grant_t;
-void    t3_ota_grant_disconnect(t3_ota_grant_t *g); /* short, no lock: Bluetooth callback */
-void    t3_ota_grant_diag(t3_ota_grant_t *g, uint8_t on); /* SYST:DIAG ON|OFF received */
+void    t3_ota_grant_diag(t3_ota_grant_t *g, uint32_t cmd, uint8_t on); /* SYST:DIAG ON|OFF received */
 /* Allowed at this moment: OTA ARM, or diagnostics on by a SYST:DIAG ON of this connection. Diagnostics stay on
  * after a disconnect, but the next connection can't use that for an update. */
-uint8_t t3_ota_grant_now(const t3_ota_grant_t *g, uint32_t conn, uint8_t armed, uint8_t diag_on);
-/* conn = g->conn, read before now, so that a disconnect in between can't pass the permission on to the next
- * connection. now = t3_ota_grant_now(). begin = 1 for a new update, which an older permission doesn't cover. */
-uint8_t t3_ota_grant_check(t3_ota_grant_t *g, uint32_t conn, uint8_t now, uint8_t begin);
+uint8_t t3_ota_grant_now(const t3_ota_grant_t *g, uint32_t cmd, uint8_t armed, uint8_t diag_on);
+/* now = t3_ota_grant_now(); read live after it. begin = 1 for a new update, which an older permission doesn't cover. */
+uint8_t t3_ota_grant_check(t3_ota_grant_t *g, uint32_t cmd, uint32_t live, uint8_t now, uint8_t begin);
 
 /* Lock-free: a verify holds the OTA mutex for many seconds. pending = step requested, not started yet. */
 void t3_ota_get_view(const t3_ota_t *ota, uint8_t pending, t3_ota_view_t *out);

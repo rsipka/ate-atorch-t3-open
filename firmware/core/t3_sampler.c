@@ -2336,7 +2336,6 @@ int t3_sampler_set_remote_lock(uint8_t locked, uint8_t src)
 void t3_sampler_on_ble_disconnect(void)
 {
     /* Fast, non-blocking path called from btstack disconnect callback (no mutex) */
-    t3_ota_grant_disconnect(&s_ota_grant);
     if (s_ota_vfy_remote) s_ota.cancel = 1U; /* unblock any running SYST:OTA:VERify? within <= 20 ms */
     if (s_rem_locked) {
         s_rem_locked = 0U;
@@ -4076,7 +4075,7 @@ static int ops_diag_set_unlocked(void *ctx, uint8_t unlock, uint8_t src)
         sampler_diag_restore_side_effects();
     }
     s_diag_unlocked = want;
-    t3_ota_grant_diag(&s_ota_grant, want);
+    t3_ota_grant_diag(&s_ota_grant, t3_ble_scpi_cmd_conn(), want);
     t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "DIAG_MODE", (int32_t)want, (int32_t)src);
     /* Show C2-safe 3 s advisory popup on explicit unlock/lock state change */
     if (want != prev) {
@@ -4473,21 +4472,20 @@ static void ota_verify_start(void)
     }
 }
 
-static uint8_t ota_allowed_now(uint32_t conn)
+static uint8_t ota_allowed_now(void)
 {
-    return t3_ota_grant_now(&s_ota_grant, conn, t3_ui_is_ota_armed(NULL), t3_sampler_diag_is_unlocked());
+    return t3_ota_grant_now(&s_ota_grant, t3_ble_scpi_cmd_conn(), t3_ui_is_ota_armed(NULL), t3_sampler_diag_is_unlocked());
 }
 
 uint8_t t3_sampler_ota_diag_ok(void)
 {
-    return t3_ota_grant_now(&s_ota_grant, s_ota_grant.conn, 0U, t3_sampler_diag_is_unlocked());
+    return t3_ota_grant_now(&s_ota_grant, t3_ble_scpi_live_conn(), 0U, t3_sampler_diag_is_unlocked());
 }
 
 static uint8_t ota_remote_ok(uint8_t begin)
 {
-    uint32_t conn = s_ota_grant.conn;
-    uint8_t  now  = ota_allowed_now(conn);
-    return t3_ota_grant_check(&s_ota_grant, conn, now, begin);
+    uint8_t now = ota_allowed_now(); /* before reading the present connection */
+    return t3_ota_grant_check(&s_ota_grant, t3_ble_scpi_cmd_conn(), t3_ble_scpi_live_conn(), now, begin);
 }
 
 static int ops_ota_begin(void *ctx, uint32_t total_len, uint32_t file_crc32, uint8_t clear_logs)
@@ -4587,7 +4585,7 @@ static int ops_ota_abort(void *ctx)
 static int ops_ota_status(void *ctx, char *buf, size_t cap)
 {
     (void)ctx;
-    uint8_t armed = ota_allowed_now(s_ota_grant.conn);
+    uint8_t armed = ota_allowed_now();
     if (s_ota_vfy_run) return t3_ota_status(&s_ota, armed, buf, cap);
     os_mutex_pend(&s_ota_mutex, 0);
     ota_ensure_init();

@@ -88,6 +88,9 @@ static void bond_repair(uint16_t con_handle)
     }
 }
 
+uint32_t t3_ble_scpi_cmd_conn(void)  { return t3_rx_ring_cmd_conn(&s_rx_ring); }
+uint32_t t3_ble_scpi_live_conn(void) { return t3_rx_ring_live_conn(&s_rx_ring); }
+
 /* --- btstack task callbacks (must be fast & non-blocking) --- */
 
 int t3_ble_scpi_on_connect_ex(uint16_t con_handle, uint8_t addr_type, const uint8_t peer_le6[6])
@@ -128,6 +131,7 @@ void t3_ble_scpi_on_connect(uint16_t con_handle)
 
 void t3_ble_scpi_on_disconnect(void)
 {
+    t3_rx_ring_mark_reset(&s_rx_ring); /* first: a command still running can't act for the next connection */
     s_acl_denied    = 0;
     s_connected     = 0;
     s_mtu           = 23;
@@ -143,7 +147,6 @@ void t3_ble_scpi_on_disconnect(void)
     t3_sampler_on_ble_disconnect();
     t3_sampler_ble_acl_on_disconnect();
     t3_sampler_ble_pair_on_disconnect();
-    t3_rx_ring_mark_reset(&s_rx_ring);
     t3_sampler_log_event(T3_EVSEV_NOTICE, T3_EVSRC_SYS, "BLE_DISC", 0, 0);
     os_sem_post(&s_rx_sem);
     os_sem_post(&s_tx_sem);

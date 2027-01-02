@@ -18,6 +18,9 @@ int t3_ble_scpi_start(void);
 
 /* Thread-safe BLE link info query (for SYST:COMM:BLE:STAT? and UI). */
 int t3_ble_scpi_get_link_info(t3_ble_link_info_t *out);
+/* Connection of the command that is running (t3_scpi task only), and the present one */
+uint32_t t3_ble_scpi_cmd_conn(void);
+uint32_t t3_ble_scpi_live_conn(void);
 
 /* Hooks called by SDK ble_rcsp_server.c (from "btstack" task context). */
 void t3_ble_scpi_on_connect(uint16_t con_handle);
